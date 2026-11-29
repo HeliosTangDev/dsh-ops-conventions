@@ -956,17 +956,21 @@ export function apply(ctx, config = {}) {
         if (replyCheckBlock) {
           const rv = sess ? sess[REPLY_VIOLATION] : replyViolationGlobal;
           if (rv) {
-            if (rv.turns >= 2) {
+            if (rv.turns >= 2 || (rv.denied || 0) >= 1) {
+              // 2026-11-29：同一违规只硬拦一次；第二次起降级放行，避免一个措辞错误把整轮工具全锁死。
+              if ((rv.denied || 0) >= 1 && rv.turns < 2) log(`guard reply-check downgraded ids=${rv.key} session=${sess ? (sess.id ?? "default") : "none"} tool=${exec.name}`);
               if (sess) delete sess[REPLY_VIOLATION]; else replyViolationGlobal = null;
               log(`guard reply-check auto-clear ids=${rv.key} session=${sess ? (sess.id ?? "default") : "none"}`);
             } else {
+              rv.denied = (rv.denied || 0) + 1;
               log(`guard deny-reply-check ids=${rv.key} session=${sess ? (sess.id ?? "default") : "none"} tool=${exec.name}`);
               appendSignal("deny", sess ? (sess.id ?? "default") : "default", exec.name, "gate=reply-check:" + rv.key);
               return {
                 kind: "deny",
                 reason:
                   `「操作约定｜回复核对」上一条回复命中 ${rv.key}。` +
-                  "按约定补上缺失内容（例如报状态要带命令、采样时间与数据年龄）后，再重试本次写操作。",
+                  "本轮只拦这一次：按约定补上缺失内容（例如报状态要带命令、采样时间与数据年龄），" +
+                  "改完直接重试同一操作即可继续，不必等下一轮。",
               };
             }
           }

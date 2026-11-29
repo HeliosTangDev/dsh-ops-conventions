@@ -242,3 +242,18 @@ test("门禁标记落盘：同一会话换上下文对象后不再被拦", async
   const other = await tryTool(b.handlers, session("session-other"), "write");
   assert.equal(other.kind, "deny");
 });
+test("回复核对门：同一违规只硬拦一次，同轮第二次放行（防一步错误拖整轮）", async () => {
+  const replyChecks = [
+    { id: "status-needs-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" },
+  ];
+  const { handlers, indexPath } = await loadPlugin({ replyChecks, replyCheckBlock: true });
+  const bad = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17" }] };
+  const s = session("s-reply-once");
+  await enterTurn(handlers, s, "你好");
+  markRead(handlers, s, indexPath);
+  await enterTurn(handlers, s, "继续", [bad]);
+  const first = await tryTool(handlers, s, "write");
+  assert.equal(first.kind, "deny", "第一次应硬拦");
+  const second = await tryTool(handlers, s, "write");
+  assert.equal(second.kind, "allow", "同轮第二次应降级放行");
+});
