@@ -25,10 +25,11 @@
  *   重启、双击没反应」，而且连崩 7 次都只报同一行。把「钉依赖」也收进 node 之后，
  *   装插件就是一条命令，不再需要任何人手写 PowerShell 去改这个文件。
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { selectStaleBackups } from "./retention.mjs";
 
 const pkgDir = dirname(fileURLToPath(import.meta.url));
 const readJson = (p) => JSON.parse(readFileSync(p, "utf8").replace(/^\uFEFF/, "")); // 兼容带 BOM 的 JSON
@@ -120,9 +121,31 @@ profile.dsh ||= {};
 profile.dsh.profile ||= {};
 profile.dsh.profile.bundles ||= [];
 
+/** 备份保留：profile 下 <package.json>.bak-* 只留最近 BACKUP_KEEP 个（2026-12-02，所有备份都只保留固定数量）。 */
+const BACKUP_KEEP = 5;
+function pruneProfileBackups() {
+  try {
+    const dir = dirname(profilePkgPath);
+    const prefix = "package.json.bak-";
+    const names = readdirSync(dir).filter((n) => n.startsWith(prefix));
+    for (const n of selectStaleBackups(names, BACKUP_KEEP)) {
+      try {
+        unlinkSync(join(dir, n));
+      } catch {
+        /* 删不掉不影响安装 */
+      }
+    }
+  } catch {
+    /* 目录不可读时忽略 */
+  }
+}
+
 /** 写 profile 清单：先备份，写后读回自检（无 BOM + 可解析 + 依赖生效），失败回滚并退出 */
 function saveProfile(value) {
-  if (!existsSync(backupPath)) copyFileSync(profilePkgPath, backupPath);
+  if (!existsSync(backupPath)) {
+    copyFileSync(profilePkgPath, backupPath);
+    pruneProfileBackups();
+  }
   writeFileSync(profilePkgPath, JSON.stringify(value, null, 2) + "\n", "utf8");
   try {
     const buf = readFileSync(profilePkgPath);

@@ -1,3 +1,12 @@
+## 0.14.4（2026-12-02）
+
+### 安装器备份轮转：profile 的 `package.json.bak-*` 只留 5 个
+
+- 现象：每台 profile 累积 23 个 `package.json.bak-*`（每次 install/update 一个），无上限。
+- 改：新增 `retention.mjs`（纯函数 `selectStaleBackups`）+ 单测；`install.mjs` 备份后按名称排序删最旧，保留 `BACKUP_KEEP = 5`；`package.json files` 加 `retention.mjs`。
+- 本机已清：desktop/web 各从 23 个降到 5 个（另一处 `.bak-config-`/`.bak-migrate-` 分属其它写入方，见工具区清扫器）。
+- 测试 +2，`node --test` **153/153**。
+
 ## 0.14.3（2026-11-22）
 
 ### 修：结构门误伤——正文里出现命令字样不该触发
