@@ -48,6 +48,9 @@ import {
   isSummaryLike,
   betterAssistantText,
   todoReplyMisses,
+  rawWritePathsFrom,
+  denyWriteHit,
+  rawWriteHit,
 } from "../rule.mjs";
 
 test("reminderText：通用版只给版本 + 清单路径，不夹带个人约定", () => {
@@ -681,4 +684,27 @@ test("结构门：文件工具只看 path，不看正文内容（env 门误伤�
 test("staleClaimVersions ignores IPv4 addresses in claim sentences", () => {
   const live = { bellVersion: "117", host: "0.2.2-rc.5" };
   assert.deepEqual(staleClaimVersions("当前代理是 127.0.0.1:8080，门铃 bell=v117", live), []);
+});
+
+// 2026-12-08（B 方案）：登记在 writeWhitelist 的路径自动进裸写禁区——"登记即只走通道"
+test("raw-write gate：writeWhitelist 自动并入禁区（去重、目录前缀生效、ops_write 豁免）", () => {
+  const cfg = {
+    writeWhitelist: ["D:\\software\\ToolsUse\\_tools\\misc\\tools-run.json", "D:\\TANG\\blog\\article\\course\\"],
+    denyRawWritePaths: ["D:\\software\\ToolsUse\\_tools\\misc\\DECISIONS.md", "D:\\Software\\ToolsUse\\_tools\\misc\\tools-run.json"],
+  };
+  const paths = rawWritePathsFrom(cfg);
+  const wl = "d:\\software\\toolsuse\\_tools\\misc\\tools-run.json";
+  assert.equal(paths.filter((p) => p === wl).length, 1, "同一路径两处登记要去重");
+  assert.ok(paths.includes("d:\\software\\toolsuse\\_tools\\misc\\decisions.md"), "显式清单保留");
+  assert.equal(paths.includes("d:\\tang\\blog\\article\\course"), true, "目录条目去掉尾斜杠");
+
+  assert.equal(denyWriteHit("D:/TANG/blog/article/course/lesson.md", paths), "d:\\tang\\blog\\article\\course");
+  assert.equal(rawWriteHit("write", { file_path: "D:\\software\\ToolsUse\\_tools\\misc\\tools-run.json" }, paths), wl);
+  assert.equal(rawWriteHit("edit", { file_path: "D:\\TANG\\blog\\article\\course\\a.md" }, paths), "d:\\tang\\blog\\article\\course");
+  assert.equal(rawWriteHit("pwsh", { command: "Set-Content -Path 'D:\\software\\ToolsUse\\_tools\\misc\\tools-run.json' -Value '{}'" }, paths), wl);
+  assert.equal(rawWriteHit("ops_write", { path: "D:\\software\\ToolsUse\\_tools\\misc\\tools-run.json" }, paths), "", "ops_write 必须豁免，否则死锁");
+  assert.equal(rawWriteHit("write", { file_path: "D:\\software\\ToolsDev\\x.txt" }, paths), "", "未登记路径不拦");
+
+  assert.deepEqual(rawWritePathsFrom({}), []);
+  assert.deepEqual(rawWritePathsFrom(null), []);
 });

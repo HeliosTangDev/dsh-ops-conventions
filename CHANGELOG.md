@@ -1,3 +1,12 @@
+## 0.14.5（2026-12-08）
+
+### 裸写禁区从 `writeWhitelist` 派生：登记即"只走 ops_write"
+
+- 背景：白名单只管"走通道时放不放"，管不住"必须走通道"——`tools-run.json` 等文件此前不在 `denyRawWritePaths`，一次提权就能用 `write`/`pwsh` 裸写绕过 `whitelist-edit`。
+- 改法（本人 2026-12-08 选 B）：新增 `rule.mjs` 的 `rawWritePathsFrom(config)` = 显式 `denyRawWritePaths` ∪ `writeWhitelist` 全部条目（归一化/去重/目录去尾斜杠）；`index.mjs` 改用该函数；`config.mjs` 的 `rawWriteGate` 改为「两处任一非空即开」。
+- 效果：**凡登记进 `writeWhitelist` 的路径（含目录子树），`write`/`edit`/`pwsh` 等裸写一律被拒**，只留 `ops_write` / `ops_run`（两者在禁区内豁免，避免死锁）。
+- 测试 +2（去重、目录前缀命中、`ops_write` 豁免、未登记不拦、只有 `writeWhitelist` 也能开门），`node --test` **155/155**。
+
 ## 0.14.4（2026-12-02）
 
 ### 安装器备份轮转：profile 的 `package.json.bak-*` 只留 5 个

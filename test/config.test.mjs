@@ -155,3 +155,11 @@ test("功能分区：组名写 true 不能打开没配置的组，未知组忽�
   assert.equal(f.statusLine, false);
   assert.equal(f.opsRun, false);
 });
+test("B 方案：只配 writeWhitelist 也能开裸写门", () => {
+  const f = resolveFeatures({ writeWhitelist: ["D:\\x\\a.json"], writeTool: true });
+  assert.equal(f.rawWriteGate, true);
+  const g = resolveFeatures({ writeTool: true });
+  assert.equal(g.rawWriteGate, false);
+  const h = resolveFeatures({ writeWhitelist: ["D:\\x\\a.json"], features: { rawWriteGate: false } });
+  assert.equal(h.rawWriteGate, false, "仍可用 features 关掉");
+});

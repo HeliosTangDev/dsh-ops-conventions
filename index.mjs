@@ -33,6 +33,7 @@ import {
   planFileFor,
   prepareWriteContent,
   normalizeDenyWritePaths,
+  rawWritePathsFrom,
   rawWriteHit,
   buildBareDenyRules,
   bareDenyHit,
@@ -192,7 +193,7 @@ export function apply(ctx, config = {}) {
   // 裸写禁区（2026-11-21，A2）：这几个文件只走 ops_write / ops_run 固定入口。
   // 没有免审批通道时自动不启用（否则会把人锁死，拒绝理由也没地方可指）。
   const denyRawWritePaths =
-    feat.rawWriteGate && (feat.opsRun || feat.opsWrite) ? normalizeDenyWritePaths(config.denyRawWritePaths) : [];
+    feat.rawWriteGate && (feat.opsRun || feat.opsWrite) ? rawWritePathsFrom(config) : [];
   const denyRawWriteHint = typeof config.denyRawWriteHint === "string" ? config.denyRawWriteHint.trim() : "";
   // 裸调用拦截（2026-11-21，B）：这些命令只能走 ops_run；没有 ops_run 时自动不启用（防锁死）。
   const bareDenyRules = feat.bareCommandGate && feat.opsRun ? buildBareDenyRules(config) : [];

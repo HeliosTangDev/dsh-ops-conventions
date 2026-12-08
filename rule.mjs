@@ -515,6 +515,17 @@ export function normalizeDenyWritePaths(list) {
   return out;
 }
 
+/**
+ * 裸写禁区路径（2026-12-08，B 方案）：显式 denyRawWritePaths + writeWhitelist 全部条目。
+ * 语义："登记进 writeWhitelist = 只走 ops_write"，不用再维护两份名单。
+ */
+export function rawWritePathsFrom(config = {}) {
+  const c = config && typeof config === "object" ? config : {};
+  const merged = [...normalizeDenyWritePaths(c.denyRawWritePaths), ...normalizeDenyWritePaths(c.writeWhitelist)];
+  const out = [];
+  for (const p of merged) if (!out.includes(p)) out.push(p);
+  return out;
+}
 /** 这个路径是否命中禁区（等于禁区本身，或在其子路径下）。 */
 export function denyWriteHit(file, list) {
   if (typeof file !== "string" || !file.trim()) return "";

@@ -47,7 +47,8 @@ export function resolveFeatures(config = {}) {
     statusTool: c.statusTool === true,
     opsRun: c.narrowTool === true,
     opsWrite: c.writeTool === true,
-    rawWriteGate: Array.isArray(c.denyRawWritePaths) && c.denyRawWritePaths.length > 0,
+    // 2026-12-08（B）：登记进 writeWhitelist 也算开启裸写门，语义"登记=只走 ops_write"
+    rawWriteGate: (Array.isArray(c.denyRawWritePaths) && c.denyRawWritePaths.length > 0) || (Array.isArray(c.writeWhitelist) && c.writeWhitelist.length > 0),
     bareCommandGate: Array.isArray(c.denyBareCommands) && c.denyBareCommands.length > 0,
   };
   const out = { ...base };
