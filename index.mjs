@@ -33,6 +33,7 @@ import {
   isWritePathAllowed,
   planFileFor,
   prepareWriteContent,
+  preserveWriteEol,
   normalizeDenyWritePaths,
   rawWritePathsFrom,
   rawWriteHit,
@@ -1328,16 +1329,23 @@ export function apply(ctx, config = {}) {
                   return { ok: false, path: file, error: prep.reason };
                 }
                 let oldHash = "";
-                try { oldHash = createHash("sha256").update(readFileSync(file)).digest("hex"); } catch { oldHash = ""; }
+                let prevText = "";
                 try {
-                  writeFileSync(file, prep.content, { encoding: "utf8" });
+                  const prevBuf = readFileSync(file);
+                  oldHash = createHash("sha256").update(prevBuf).digest("hex");
+                  prevText = prevBuf.toString("utf8");
+                } catch { oldHash = ""; }
+                // 2026-12-11: 保留原文件行尾（CRLF 笔记不再被写成 LF）
+                const body = preserveWriteEol(prep.content, prevText);
+                try {
+                  writeFileSync(file, body, { encoding: "utf8" });
                 } catch (e) {
                   log(`ops_write fail path=${file} error=${e?.message ?? String(e)}`);
                   return { ok: false, path: file, error: e?.message ?? String(e) };
                 }
                 let newHash = "";
                 try { newHash = createHash("sha256").update(readFileSync(file)).digest("hex"); } catch {}
-                const bytes = Buffer.byteLength(prep.content, "utf8");
+                const bytes = Buffer.byteLength(body, "utf8");
                 log(`ops_write ok path=${file} bytes=${bytes} old=${oldHash.slice(0, 12) || "-"} new=${newHash.slice(0, 12)}`);
                 return { ok: true, path: file, bytes, oldHash, newHash };
               },

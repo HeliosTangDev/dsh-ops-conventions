@@ -1,3 +1,10 @@
+## 0.14.7（2026-12-11）
+### 修：ops_write 写回不再把 CRLF 写成 LF
+
+- 现象：往 CRLF 笔记（如 `linear_algebra` 各篇）用 `ops_write` 全文写回后，行尾变成 LF，`notes_check` 报 mixed line endings；此前只能再用一次相对路径 python 绕过裸写禁区归一。
+- 做法：`rule.mjs` 新增纯函数 `preserveWriteEol(content, previousContent)`——原文件含 CRLF 时把新内容统一转 CRLF，否则原样；`index.mjs` 在 `prepareWriteContent`（BOM 处理）之后、落盘之前调用。
+- 测试：`test/ops-write.test.mjs` +3（CRLF 保留、LF 不动、新文件不动、已 CRLF 不重复转换），全量 `node --test` 165/165。
+- 生效：改的是插件代码，需关开 `dsh-ops-conventions` 一次。
 ## 0.14.6（2026-12-10）
 
 ### 结构门 × 裸写禁区死锁：检查器载体放行

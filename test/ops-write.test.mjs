@@ -6,6 +6,7 @@ import {
   normalizeWriteWhitelist,
   isWritePathAllowed,
   prepareWriteContent,
+  preserveWriteEol,
 } from "../rule.mjs";
 
 test("normalizeWriteWhitelist keeps absolute paths, lowercases and strips trailing sep", () => {
@@ -60,4 +61,19 @@ test("prepareWriteContent rejects oversize content", () => {
   const big = "x".repeat(600 * 1024);
   const r = prepareWriteContent("D:\\x\\a.txt", big, {});
   assert.equal(r.ok, false);
+});
+
+test("preserveWriteEol keeps CRLF when the previous file used CRLF", () => {
+  const prev = "# t\r\n\r\nline\r\n";
+  const out = preserveWriteEol("a\nb\n", prev);
+  assert.equal(out, "a\r\nb\r\n");
+});
+
+test("preserveWriteEol leaves LF and brand-new files untouched", () => {
+  assert.equal(preserveWriteEol("a\nb\n", "x\ny\n"), "a\nb\n");
+  assert.equal(preserveWriteEol("a\nb\n", ""), "a\nb\n");
+});
+
+test("preserveWriteEol does not double-convert already-CRLF content", () => {
+  assert.equal(preserveWriteEol("a\r\nb\r\n", "x\r\n"), "a\r\nb\r\n");
 });

@@ -1364,3 +1364,15 @@ export function isWriteOrExecTool(name) {
   if (WRITE_TOOLS.has(n) || EXEC_TOOLS.has(n)) return true;
   return /^mcp__openviking__(write|edit|add_|forget)/.test(n);
 }
+
+/**
+ * 2026-12-11：写回时保留目标文件原有的行尾。
+ * ops_write 按 UTF-8 原样落盘，CRLF 笔记会被悄悄写成 LF（notes_check 判 mixed line endings）。
+ * 若原文件用 CRLF，则把新内容的 LF 统一转 CRLF；原文件是 LF 或不存在时原样返回。
+ */
+export function preserveWriteEol(content, previousContent) {
+  const text = String(content ?? "");
+  const prev = String(previousContent ?? "");
+  if (!prev.includes("\r\n")) return text;
+  return text.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n");
+}
