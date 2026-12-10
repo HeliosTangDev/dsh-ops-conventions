@@ -1,3 +1,12 @@
+## 0.14.6（2026-12-10）
+
+### 结构门 × 裸写禁区死锁：检查器载体放行
+
+- 现象：别的会话要把规则写进 `ToolsDev` 的清单/门铃文件时，结构门要求先跑 `tools_check.py`；而 0.14.5 起 `writeWhitelist` 会被派生进裸写禁区，恰好登记了该文件——shell 里跑检查器（命令带 `2>&1` 即被判成"写"）被拒，形成「不跑检查器不许写 / 跑检查器又被拒」的死锁。复现命令：`"x=" + (Get-Date); python .\tools_check.py 2>&1 | Select-Object -Last 12`（workdir 在工具区）。
+- 根因：严格白名单 `isCheckerCommandSafe` 只认「检查器 / 显示命令」为段，带无害前缀的调用落到结构门；结构门按 workdir 判写、裸写禁区按路径命中判写，两处都没有「这条命令只是在跑检查器」的豁免。
+- 改法：`rule.mjs` 新增 `isStructCheckerCarrier(name, args, gates)`——shell 且含检查器、剥掉安全重定向后无写动词/文件重定向/`&&` 串联即算载体；`index.mjs` 在 `isCheckerCommandSafe` 之后早退放行，落盘标记仍由 post-execute 的 `structCheckIds` 写入。刻意收窄：`Remove-Item x; python tools_check.py`、`python tools_check.py > out.txt`、`... && echo` 仍拒。
+- 测试：新增 `test/checker-carrier.test.mjs` 7 条（含两条反例）；全量 16 个测试文件逐个 `node test/<file>` 全 PASS。
+
 ## 0.14.5（2026-12-08）
 
 ### 裸写禁区从 `writeWhitelist` 派生：登记即"只走 ops_write"
@@ -273,7 +282,8 @@
 - 保留 `signalsFile`/`statusRepoDir` 等均为可选配置，默认关闭，不写死任何机器路径。
 ## 未发布：ops_status 补 git/标记；拒绝原因具体化；本会话信号提示（2026-11-07）
 
-- ops_status 新增 epo（读 .git refs：head/originMain/pushed）与 maintMarker，一次调用拿全现场。
+- ops_status 新增 
+epo（读 .git refs：head/originMain/pushed）与 maintMarker，一次调用拿全现场。
 - 守卫拒绝的 msg 从 `guard` 细化为 `gate=struct:<id>` / `gate=plan` / `gate=todo`。
 - 信号提示新增「本会话」路径：本会话累计 ≥3 条且距上次提示 >20 分钟时提示一次（其他会话仍 ≥2 条、每会话一次）。
 - 测试 31 pass / 0 fail（含 statusSummary repo 字段用例）。

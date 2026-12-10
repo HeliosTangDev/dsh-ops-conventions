@@ -15,6 +15,7 @@ import {
   isBlockedTool,
   buildStructGates,
   isCheckerCommandSafe,
+  isStructCheckerCarrier,
   isIndexRead,
   isShellWrite,
   isTodoCheck,
@@ -929,6 +930,12 @@ export function apply(ctx, config = {}) {
         // 严格：检查器命令可带只读显示管道（`| Select-String`）与分号串联到只读显示命令；
         // 仍禁止 `&`/`&&`、未知段、以及任何 `>` 文件重定向。
         if (isCheckerCommandSafe(exec.name, exec.arguments, structGates)) return next();
+        // 2026-12-10：检查器前后带无害前缀（赋值/echo/管道显示）时，严格白名单不认，
+        // 会先撞结构门再撞裸写禁区 → 检查器永远跑不起来。这里按「无写动作」宽判一次。
+        if (isStructCheckerCarrier(exec.name, exec.arguments, structGates)) {
+          log(`guard checker-carrier session=${exec?.agent?.session?.id ?? "none"} tool=${exec.name}`);
+          return next();
+        }
         // 窄工具授权层（2026-11-19）：宿主工具绕开会话沙箱，所以“按工作区/按会话授权”必须在这里判。
         if (narrowTool && exec.name === "ops_run") {
           const mod = await getNarrow();

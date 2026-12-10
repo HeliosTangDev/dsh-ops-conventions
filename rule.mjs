@@ -362,6 +362,46 @@ export function isCheckerCommandSafe(name, args, gates = []) {
   return true;
 }
 
+// 结构门死锁（2026-12-10）：`"x=" + (Get-Date); python .\tools_check.py 2>&1 | Select-Object` 这类
+// 「无副作用前缀 + 检查器 + 管道显示」的调用，严格白名单不认（首段既不是检查器也不是显示命令），
+// 于是一次性落到结构门/裸写禁区被拒——而检查器恰恰是解锁动作。这里补一条更宽的判定：
+// 命令里出现检查器、且整条命令不含写动词/文件重定向/&& 串联，就当作「检查器载体」放行。
+const CARRIER_WRITE = new RegExp(
+  [
+    '\\b(?:copy|move|rename|mkdir|rmdir|del)\\b',
+    '\\b(?:set-content|add-content|out-file|new-item|copy-item|move-item|remove-item|rename-item|clear-content|set-itemproperty)\\b',
+    '\\brm\\b|\\bmv\\b|\\bcp\\b|\\bmkdir\\b|\\btouch\\b|\\btee\\b',
+    '\\bgit\\s+(?:push|tag|commit|reset)\\b',
+    '\\bov\\s+(?:write|rm|mkdir|skills\\s+(?:add|remove))\\b',
+    '\\bnpm\\s+(?:i|install|uninstall|publish)\\b',
+    '\\bnode\\s+\\S*release\\.mjs\\b',
+    '\\bschtasks\\b|\\breg\\s+(?:add|delete|import)\\b',
+    '\\bforfiles\\b|\\bcertutil\\b|\\bbitsadmin\\b',
+    '\\b(?:invoke-expression|iex|start-process)\\b',
+    '\\b(?:cmd|powershell|pwsh)(?:\\.exe)?\\s+/(?:c|k)\\b',
+  ].join('|'),
+  'i',
+);
+
+/**
+ * 这条 shell 调用是不是「检查器载体」：含检查器命令，且没有任何写动作。
+ * 与 isCheckerCommandSafe 的分工：后者是严格白名单（只允许检查器/显示命令为段），
+ * 前者放宽到「无害前缀 + 检查器」，但一旦出现写动词、文件重定向、&& 串联就拒。
+ */
+export function isStructCheckerCarrier(name, args, gates = []) {
+  const tn = String(name ?? "").trim();
+  if (!SHELL_TOOL.test(tn)) return false;
+  if (!(isTodoCheck(tn, args) || structCheckIds(tn, args, gates).length > 0)) return false;
+  for (const raw of collectStrings(args)) {
+    // 先剥掉无副作用重定向，再判写动作与串联
+    const cleaned = String(raw).replace(/[0-9*]?>\s*(&[12]|nul\b|\$null)/gi, "");
+    if (/&&|\|\|/.test(cleaned)) return false;
+    if (/>/.test(cleaned)) return false;
+    if (CARRIER_WRITE.test(cleaned)) return false;
+  }
+  return true;
+}
+
 // ---- 通用结构门（可选，默认关闭）：写某区域前，本会话必须跑过该区域的结构检查器 ----
 // 通过配置 structGates: [{ id, pathRe, checkRe, checker }] 启用；发行版不带任何路径。
 export const STRUCT_GATES = [];
