@@ -1322,6 +1322,9 @@ export function habitCandidate(role, type, text) {
   // 注入内容也会以 user/message 出现（门铃、记忆上下文、技能目录、上下文提醒、后台完成通知），不算用户追问。
   // 2026-11-20：补上带属性的 <openviking-context ...>、[上下文提醒]/[会话压缩提示]/[版本核对] 等前缀，
   // 以及后台任务完成通知（"background job … finished [status: …]"）——它们曾一天内被误捕获多条。
+  // 2026-12-12：后台子代理的收尾消息也以 user/message 出现（"Background subagent la-42 finished..."），
+  // 体里常带"为啥/不对"等词，会绕过下面的标记判断 → 单独按前缀过滤。
+  if (/^background\s+(subagent|job)\b/i.test(body)) return "";
   if (
     /^(\[操作约定|<openviking-context\b|<available-skills>|Instructions from|Relevant memory from OpenViking|This is an automatically generated checkpoint|This is a summary of the conversation|Conversation summary|\[上下文提醒\]|\[会话压缩提示\]|\[版本核对\]|\[回复核对\]|\[事件信号\]|\[维护报告\]|\[OpenViking memory plugin\]|background job\b)/.test(
       body,

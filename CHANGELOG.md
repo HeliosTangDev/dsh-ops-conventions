@@ -1,3 +1,11 @@
+## 0.14.8（2026-12-12）
+
+### 习惯收件箱：过滤后台子代理的完成通知
+
+- 现象：`Background subagent la-42 finished and will do no further work ...` 以 `user/message` 进入捕获，正文里带「为啥/不对」等词就能过标记判断，被当成用户追问记进 `habit_inbox.jsonl`。
+- 改法：`rule.mjs` 的 `habitCandidate` 增加前缀过滤 `/^background\s+(subagent|job)\b/i`（与既有的 `background job` 过滤合并口径）。
+- 测试：`test/rule.test.mjs` 新增反例（通知体带纠正词也必须返回空）；全量 rule 用例 68/68。
+
 ## 0.14.7（2026-12-11）
 ### 修：ops_write 写回不再把 CRLF 写成 LF
 

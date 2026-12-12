@@ -449,6 +449,12 @@ test("habitCandidate ignores assistant messages", () => {
   assert.equal(habitCandidate("assistant", "user/message", "为什么这次又没写现场时间？"), "");
 });
 
+test("habitCandidate ignores background subagent completion notices", () => {
+  const msg =
+    "Background subagent la-42 finished and will do no further work unless you send it more.Its closing message:已整理完成，但为啥这里要改 4.2.md？";
+  assert.equal(habitCandidate("user", "user/message", msg), "");
+});
+
 test("habitCandidate ignores short/neutral user text", () => {
   assert.equal(habitCandidate("user", "user/message", "好"), "");
   assert.equal(habitCandidate("user", "user/message", ""), "");
