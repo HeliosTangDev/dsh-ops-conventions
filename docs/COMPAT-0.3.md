@@ -44,3 +44,26 @@
 
 - 本清单阶段无代码改动，无需回滚。
 - B 阶段改动前：`git tag pre-0.3-compat`；若测试端失败，`git reset --hard <tag>` 并按原 peer 区间重新打包。
+
+## 6. B 阶段进度（2026-12-13）
+
+已在**不依赖 0.3 安装**的前提下备好资产：
+
+| 资产 | 作用 | 命令 |
+|---|---|---|
+| `peer-range.mjs` | 判断「某版本是否落在 peer 区间内」，含预发布语义，引 0 个依赖 | `node test/peer-range.test.mjs` |
+| `test/host-contract.test.mjs` | ①红门：peer 区间必须接受本文标题里的目标版本；②结构护栏：`inject` 精确值、0.3 破坏性 API 零出现、3 处注册都走 `defineTool` + `ctx.tools.register` | `node test/host-contract.test.mjs` |
+| 红门（适配完成前应红） | 防「文档写着适配了、声明却还挡着」 | `node test/host-contract.test.mjs --target=0.3.0-rc.1` |
+
+现状（2026-12-13）：`peer-range` 用例全绿；红门**红**（当前上界 `<0.3.0-0` 排除 `0.3.0-rc.1`）；结构护栏绿。
+
+两个实测结论（别再猜）：
+
+- **预发布坑**：`>=0.3.0-rc.1 <0.4.0-0` 只放行 `0.3.0-*`；`0.3.1-rc.1` 这类**更高 patch 的预发布**仍被 npm 规则挡掉（预发布只匹配"同 major.minor.patch 且自带预发布"的比较式）。放宽 peer 时要按这条在测试里验证，不要以为"下界写了 rc 就全放"。
+- **进程内探针做不了**：`@deepseek-ai/dsh-tools` / `dsh-llm` 由宿主注入，宿主进程外 import 报 `ERR_MODULE_NOT_FOUND`（2026-12-13 在插件目录与 `~/.dsh/profiles/web` 各试一次）。所以 0.3 上验接口**只能看插件日志**，不为一次性验收往插件里加常驻探针代码。
+
+### 在 0.3 环境上接着做（替换第 3 节第 3–4 步）
+
+1. 装目标版本并加载插件后，看 `~\.dsh\ops-conventions\ops-conventions.log`：`status tool registered` / `narrow tool registered` / `write tool registered` 三行齐 → 注册接口可用；缺行 → 按该行后面的原因（`defineTool is not a function`、`Cannot find module`、`ctx.tools unavailable`）改注册形态。
+2. 三行齐后再放宽 `package.json` 上界（并复核上面的预发布坑），跑第 3 节回归。
+3. `node test/host-contract.test.mjs --target=0.3.0-rc.1` 转绿 = 声明与目标版本对齐。
