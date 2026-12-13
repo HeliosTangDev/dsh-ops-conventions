@@ -1,0 +1,85 @@
+// 宿主契约：把「peer 声明跟目标版本对不对得上」和「0.3 破坏性 API 有没有被用上」变成机器判定。
+//
+// 红门（适配验收用）：
+//   node test/host-contract.test.mjs --target=0.3.0-rc.1
+// 适配做完（peer 放宽）之前这条**应该红**；日常/CI 不带 --target 也不设 DSH_COMPAT_TARGET 时跳过，避免常红。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { satisfies } from "../peer-range.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const indexSrc = readFileSync(join(root, "index.mjs"), "utf8");
+const compatDoc = readFileSync(join(root, "docs", "COMPAT-0.3.md"), "utf8");
+const peerRange = pkg.peerDependencies?.["@deepseek-ai/dsh-llm"] ?? "";
+
+function compatTarget() {
+  // 取文档里第一处 `DSH <版本>`（标题行就是目标版本；正文里的本机版本靠后，不会抢先）
+  const m = /DSH\s+(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(compatDoc);
+  return m ? m[1] : "";
+}
+
+function requestedTarget() {
+  const arg = process.argv.slice(2).find((a) => a.startsWith("--target="));
+  const fromArg = arg ? arg.slice("--target=".length).trim() : "";
+  const fromEnv = (process.env.DSH_COMPAT_TARGET ?? "").trim();
+  return fromArg || fromEnv;
+}
+
+test("COMPAT 文档能解析出目标版本（红门的数据来源）", () => {
+  assert.equal(compatTarget(), "0.3.0-rc.1");
+});
+
+test("peer 区间用的是本实现支持的语法（否则判定会是假绿）", () => {
+  assert.doesNotThrow(() => satisfies("0.2.2-rc.5", peerRange));
+});
+
+test("结构护栏：inject 精确等于 agents/tools", () => {
+  const m = /export\s+const\s+inject\s*=\s*(\[[^\]]*\])/.exec(indexSrc);
+  assert.ok(m, "index.mjs 里找不到 `export const inject = [...]`");
+  assert.deepEqual(JSON.parse(m[1]), ["agents", "tools"]);
+});
+
+test("结构护栏：0.3 破坏性 API 一处都没用（用了就说明清单该改了）", () => {
+  const risky = {
+    "ctx.emit(": /ctx\.emit\s*\(/g,
+    "ctx.agents": /ctx\.agents\b/g,
+    "Session.create": /Session\.create\b/g,
+    "agent-loop": /agent-loop/g,
+  };
+  for (const [label, re] of Object.entries(risky)) {
+    const hits = (indexSrc.match(re) ?? []).length;
+    assert.equal(hits, 0, `index.mjs 里出现了 ${label} ×${hits}；0.3 适配清单需要先复核这一处`);
+  }
+});
+
+test("结构护栏：3 处工具注册都走 defineTool + ctx.tools.register", () => {
+  const define = (indexSrc.match(/defineTool\s*\(/g) ?? []).length;
+  const register = (indexSrc.match(/ctx\.tools\.register\s*\(/g) ?? []).length;
+  assert.equal(define, 3, `defineTool( ×${define}，与 docs/COMPAT-0.3.md 记的 3 处不一致`);
+  assert.equal(register, 3, `ctx.tools.register( ×${register}，与 3 处不一致`);
+});
+
+test(
+  "红门：peer 区间接受 COMPAT 目标版本",
+  {
+    skip: requestedTarget()
+      ? false
+      : "未带 --target=<版本>（也没设 DSH_COMPAT_TARGET）；适配验收时再开",
+  },
+  () => {
+    const raw = requestedTarget();
+    const target = /^\d+\.\d+\.\d+/.test(raw) ? raw : compatTarget();
+    assert.ok(target, "拿不到目标版本");
+    assert.equal(
+      satisfies(target, peerRange),
+      true,
+      `peer 区间不接受目标版本 ${target}：${peerRange}\n` +
+        "→ 适配验证通过后放宽上界；没验证过不要为了这条用例改 package.json",
+    );
+  },
+);
