@@ -193,3 +193,9 @@ node install.mjs --uninstall
 - 这是「提醒执行器」，不是安全边界：它可以挡住误操作，但不能保证模型一定执行清单。
 - 注入/拦截都在本机，不联网、不收集数据。
 - 适配 DSH 0.2.x（Node 22 / 24），MIT 许可。
+
+## 测试
+
+```bash
+node test/rule.test.mjs   # 逐文件跑；会话沙箱里 node --test 整档会因 spawn EPERM 失败，逐文件等效
+```
