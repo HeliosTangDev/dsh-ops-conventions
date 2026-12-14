@@ -1,3 +1,9 @@
+## 0.14.9（2026-12-14）
+### 修复：窄工具 `ops_run` 改异步 spawn，不再卡住宿主事件循环
+- 现象：`ops_run` 用 `spawnSync` 同步跑脚本，子进程跑多久宿主就被卡多久（`checks-run` 约 11–19 秒、`maint-weekly` 约 57 秒）；期间界面连接无法响应，客户端重连后重新加载会话历史（界面显示「载入历史…」）。
+- 改法：`narrow.mjs` 的 `defaultSpawn` 改为异步 `spawn`（`await` 子进程结束，stdout/stderr 收集、超时 kill、上限截断逻辑不变）；`runNarrow` 改为 `await spawn(...)`。spawn 实现可注入，便于测试。
+- 测试：`test/narrow.test.mjs` 新增 2 条（`runNarrow` 等待异步 spawn 且事件循环可跳动；`defaultSpawn` 注入 fake child 验证 close 时汇总输出），全套 16/16。
+- 生效：改的是插件代码，关开 `dsh-ops-conventions` 一次即可（热重载），不需要重启宿主。
 ## 0.14.8（2026-12-12）
 
 ### 习惯收件箱：过滤后台子代理的完成通知

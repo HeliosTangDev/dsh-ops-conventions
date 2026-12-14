@@ -6,7 +6,7 @@
 //   · 执行永远 `shell: false`，有超时与输出上限，每次调用写一行审计。
 //   · 本模块是纯逻辑 + 单一执行入口：不读 DSH 宿主状态、不碰 fs 以外的全局。
 // 上层（index.mjs）只在 config.narrowTool === true 时注册 ops_run 并使用本模块。
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 export const NARROW_LIMITS = {
   timeoutMs: { default: 60_000, max: 600_000 },
@@ -240,7 +240,7 @@ export async function runNarrow(entry, args = [], deps = {}) {
 
   let raw;
   try {
-    raw = spawn(file, argv, {
+    raw = await spawn(file, argv, {
       shell: false,
       cwd: entry.cwd,
       timeoutMs: entry.timeoutMs,
@@ -282,22 +282,53 @@ function decodeOutput(value) {
   try { return new TextDecoder("gbk").decode(buf); } catch { return utf8; }
 }
 
-function defaultSpawn(file, argv, opts) {
-  const r = spawnSync(file, argv, {
-    cwd: opts.cwd,
-    timeout: opts.timeoutMs,
-    encoding: "buffer",
-    shell: false,
-    windowsHide: true,
-    maxBuffer: Math.max(opts.maxOutputBytes * 8, 1024 * 1024),
-    env: { ...process.env, PYTHONIOENCODING: "gbk", PYTHONUTF8: "0" }, // child keeps the OEM code page; PowerShell re-emits UTF-8
+// 2026-12-14: async spawn (was spawnSync). spawnSync blocked the DSH host event loop for
+// the whole child run (checks-run ~11-19s, maint-weekly ~57s), which stalled the client
+// connection and made the chat view reload ("载入历史…"). Await the child instead; the
+// host stays responsive. spawnImpl is injectable for tests (no real child needed).
+export async function defaultSpawn(file, argv, opts, spawnImpl = spawn) {
+  return await new Promise((resolve) => {
+    let child;
+    try {
+      child = spawnImpl(file, argv, {
+        cwd: opts.cwd,
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, PYTHONIOENCODING: "gbk", PYTHONUTF8: "0" }, // child keeps the OEM code page; PowerShell re-emits UTF-8
+      });
+    } catch (err) {
+      resolve({ ok: false, code: null, stdout: "", stderr: "", timedOut: false, error: String(err?.message ?? err) });
+      return;
+    }
+    const cap = Math.max((opts.maxOutputBytes || 0) * 8, 1024 * 1024);
+    const out = [];
+    const errOut = [];
+    let outLen = 0;
+    let errLen = 0;
+    let timedOut = false;
+    let settled = false;
+    let timer = null;
+    const finish = (code, error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({
+        ok: !timedOut && code === 0,
+        code: code ?? null,
+        stdout: Buffer.concat(out),
+        stderr: Buffer.concat(errOut),
+        timedOut,
+        error: error || "",
+      });
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill(); } catch { /* ignore */ }
+    }, opts.timeoutMs);
+    if (child.stdout) child.stdout.on("data", (d) => { if (outLen < cap) { out.push(d); outLen += d.length; } });
+    if (child.stderr) child.stderr.on("data", (d) => { if (errLen < cap) { errOut.push(d); errLen += d.length; } });
+    child.on("error", (err) => finish(null, String(err?.message ?? err)));
+    child.on("close", (code) => finish(code));
   });
-  return {
-    ok: r.status === 0,
-    code: r.status,
-    stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
-    timedOut: r.error?.code === "ETIMEDOUT",
-    error: r.error ? String(r.error.message) : "",
-  };
 }

@@ -8,6 +8,7 @@ import {
   parseNarrowConfig,
   planNarrowRun,
   runNarrow,
+  defaultSpawn,
   callerAllowed,
   resolveCallerWorkspace,
 } from "../narrow.mjs";
@@ -255,4 +256,36 @@ test("runNarrow: plain UTF-8 output stays UTF-8 (no GBK regression)", async () =
     spawn: () => ({ ok: true, code: 0, stdout: Buffer.from("健康检查", "utf8"), stderr: Buffer.alloc(0), timedOut: false }),
   });
   assert.equal(res.stdout, "健康检查");
+});
+test("runNarrow 等待异步 spawn（不阻塞事件循环）", async () => {
+  let ticked = false;
+  setTimeout(() => { ticked = true; }, 0);
+  const entry = { id: "async-spawn", path: "x.ps1", launcher: [], cwd: process.cwd(), timeoutMs: 5000, maxOutputBytes: 1000 };
+  const result = await runNarrow(entry, [], {
+    spawn: () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, code: 0, stdout: Buffer.from("hi"), stderr: "" }), 20)),
+  });
+  assert.equal(ticked, true, "event loop should tick while waiting for the child");
+  assert.equal(result.ok, true);
+  assert.equal(result.code, 0);
+  assert.equal(result.stdout, "hi");
+});
+test("defaultSpawn 异步：注入 fake child，close 时返回输出", async () => {
+  const { EventEmitter } = await import("node:events");
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    setTimeout(() => {
+      child.stdout.emit("data", Buffer.from("out"));
+      child.stderr.emit("data", Buffer.from("err"));
+      child.emit("close", 0);
+    }, 5);
+    return child;
+  };
+  const raw = await defaultSpawn("node", ["-e", ""], { cwd: process.cwd(), timeoutMs: 1000, maxOutputBytes: 1000 }, fakeSpawn);
+  assert.equal(raw.ok, true);
+  assert.equal(raw.code, 0);
+  assert.equal(String(raw.stdout), "out");
+  assert.equal(String(raw.stderr), "err");
 });
