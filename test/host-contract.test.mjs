@@ -1,7 +1,7 @@
 // 宿主契约：把「peer 声明跟目标版本对不对得上」和「0.3 破坏性 API 有没有被用上」变成机器判定。
 //
 // 红门（适配验收用）：
-//   node test/host-contract.test.mjs --target=0.3.0-rc.1
+//   node test/host-contract.test.mjs --target=0.3.0-rc.2
 // 适配做完（peer 放宽）之前这条**应该红**；日常/CI 不带 --target 也不设 DSH_COMPAT_TARGET 时跳过，避免常红。
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -31,11 +31,25 @@ function requestedTarget() {
 }
 
 test("COMPAT 文档能解析出目标版本（红门的数据来源）", () => {
-  assert.equal(compatTarget(), "0.3.0-rc.1");
+  assert.equal(compatTarget(), "0.3.0-rc.2");
 });
 
 test("peer 区间用的是本实现支持的语法（否则判定会是假绿）", () => {
   assert.doesNotThrow(() => satisfies("0.2.2-rc.5", peerRange));
+});
+
+test("兼容现在：peer 区间仍接受当前宿主 0.2.2-rc.5 与 0.2 各分支", () => {
+  for (const v of ["0.2.2-rc.5", "0.2.2-rc.1", "0.2.1-rc.1", "0.2.0-rc.1", "0.1.0-rc.6"]) {
+    assert.equal(satisfies(v, peerRange), true, `peer 区间丢失了旧分支 ${v}：${peerRange}`);
+  }
+});
+
+test("适配新版后：peer 区间接受 0.3.0 预发布与正式版，拒绝 0.4", () => {
+  assert.equal(satisfies("0.3.0-rc.1", peerRange), true, `peer 区间还不接受 0.3.0-rc.1：${peerRange}`);
+  assert.equal(satisfies("0.3.0-rc.2", peerRange), true, `peer 区间还不接受 0.3.0-rc.2：${peerRange}`);
+  assert.equal(satisfies("0.3.0", peerRange), true, `peer 区间还不接受 0.3.0：${peerRange}`);
+  assert.equal(satisfies("0.4.0-rc.1", peerRange), false);
+  assert.equal(satisfies("0.4.0", peerRange), false);
 });
 
 test("结构护栏：inject 精确等于 agents/tools", () => {

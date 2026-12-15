@@ -1,6 +1,6 @@
-# 适配清单：面向 DSH 0.3.0-rc.1（2026-12-13 只读核对）
+# 适配清单：面向 DSH 0.3.0-rc.2（2026-12-13 只读核对；2026-12-15 源码层复核与声明放宽）
 
-> 本文是**只读评估**，不是改动记录。目标版本 0.3.0-rc.1 为**上游已发布、本机未安装**；本机现场仍是 0.2.2-rc.5（以 `status.cmd` 为准）。
+> 目标版本 0.3.0-rc.2（npm latest，2026-12-15 实取）为**上游已发布、本机未安装**；本机现场仍是 0.2.2-rc.5（以 `status.cmd` 为准）。2026-12-13 本文是只读评估；2026-12-15 按本人「适配新版、同时兼容现在」做成源码层复核 + 声明放宽 + 测试（见第 4、6 节）。
 
 ## 1. 结论摘要
 
@@ -31,21 +31,28 @@
 2. 按探针结果改 `peerDependencies` 与（必要时）3 处注册代码；每处先写失败用例（现有 `test/` 已覆盖 gate 纯逻辑，注册层需新增“导出形状”断言）。
 3. 在测试端 `D:\software\DSH-test\home` 加载一次，跑 `node D:\software\ToolsUse\_tools\dsh\test-end-freeze.mjs --check` 前后对比。
 4. 回归：`node --test`（当前 165 用例）+ 桌面端关开插件，看日志 `plugin loaded` / `inject vN` 与门铃注入是否正常。
-5. 只有第 3–4 步都过，才把 peer 放宽并发布。
+5. 原计划「第 3–4 步都过才放宽 peer」；**2026-12-15 本人要求先适配新版、同时兼容现在**，且源码层未发现接口断裂，故先放宽声明并保留 0.2 分支；在 0.3 上的运行验证（第 3–4 步）仍需本人装 0.3 后完成，见第 4 节。
 
-## 4. 未查清（不得当成结论）
+## 4. 已查清与仍未实测（2026-12-15）
 
-- `@deepseek-ai/dsh-tools` 在 0.3.0-rc.1 是否仍导出 `defineTool`、`output.render` 契约是否变化：**未实测**（本机未装该版本）。
-- `inject: ["agents","tools"]` 的服务名在 0.3 是否保留：**未查**（需读 0.3 源码或文档）。
-- `session/event` 的事件形状是否变化：**未查**。
-- Cordis 4.0-rc12 对本插件加载路径的影响：**未实测**。
+源码层（`node D:\software\ToolsDev\dsh_upgrade\dsh_source_check.js --target 0.3.0-rc.2`，27 包对照 0.2.2-rc.5，结果 `no source-level break found`）：
+
+- `@deepseek-ai/dsh-tools` 仍有 `defineTool`（选项 `name`/`description`/`parameters`/`output.schema`/`output.render`/`execute` 未变）与 `ToolsService`（服务名 `tools`，`register()` 在）；我们 3 处注册不用改。
+- `@deepseek-ai/dsh-llm` 仍有 `createUserMessage`，`form: 'instructions'` 仍在 `ContextForm` 里。
+- `inject` 的 `agents` 服务仍在（`@deepseek-ai/dsh-agent` 的 `super(ctx, 'agents')`）；`session/event` 仍是 `(session, event)`；`user/message`/`assistant/message`/`tool/result`/`turn/start`/`turn/end` 都在，`assistant/message`（`{message, stream, ...}`）与 `tool/result`（`{message, ...}`）的数据形状与 0.2.2-rc.5 逐项一致。
+- 删除导出（`dsh-tools` 的 `ToolExecutor` 等、`dsh-llm` 的 `assertUsableApiKey` 等）本插件都没用。
+
+仍未实测：
+
+- 0.3.0-rc.2 宿主上**实际加载**（`plugin loaded`、三行 `* tool registered`、`session/event` 监听是否正常）——本机没装 0.3，本轮没跑。
+- Cordis 4.0-rc12 loader 对本插件 `apply(ctx, config)` + `inject` 的加载效果——未实测。
 
 ## 5. 回滚
 
 - 本清单阶段无代码改动，无需回滚。
 - B 阶段改动前：`git tag pre-0.3-compat`；若测试端失败，`git reset --hard <tag>` 并按原 peer 区间重新打包。
 
-## 6. B 阶段进度（2026-12-13）
+## 6. B 阶段进度（2026-12-13；2026-12-15 更新）
 
 已在**不依赖 0.3 安装**的前提下备好资产：
 
@@ -53,9 +60,17 @@
 |---|---|---|
 | `peer-range.mjs` | 判断「某版本是否落在 peer 区间内」，含预发布语义，引 0 个依赖 | `node test/peer-range.test.mjs` |
 | `test/host-contract.test.mjs` | ①红门：peer 区间必须接受本文标题里的目标版本；②结构护栏：`inject` 精确值、0.3 破坏性 API 零出现、3 处注册都走 `defineTool` + `ctx.tools.register` | `node test/host-contract.test.mjs` |
-| 红门（适配完成前应红） | 防「文档写着适配了、声明却还挡着」 | `node test/host-contract.test.mjs --target=0.3.0-rc.1` |
+| 红门（适配完成前应红） | 防「文档写着适配了、声明却还挡着」 | `node test/host-contract.test.mjs --target=0.3.0-rc.2` |
 
-现状（2026-12-13）：`peer-range` 用例全绿；红门**红**（当前上界 `<0.3.0-0` 排除 `0.3.0-rc.1`）；结构护栏绿。
+现状（2026-12-13）：`peer-range` 用例全绿；红门**红**（当时上界 `<0.3.0-0` 排除 `0.3.0-rc.1`）；结构护栏绿。
+
+### 2026-12-15：声明放宽（保留当前兼容）
+
+- 目标：同时接受 0.3.0-rc.2 与当前 0.2.2-rc.5；**运行代码不改**（源码层核对无接口断裂）。
+- `package.json` peer 追加 `|| >=0.3.0-rc.1 <0.4.0-0`（原有 0.1/0.2 分支全部保留）。
+- 用例：`test/host-contract.test.mjs` 新增「兼容现在（0.2.2-rc.5 与 0.2 各分支）」与「0.3.0-rc.1/rc.2/0.3.0 接受、0.4 拒绝」；红门目标改 0.3.0-rc.2，**已由红转绿**。`test/peer-range.test.mjs` 的区间常量同步。
+- 实际版本 0.15.0，`CHANGELOG.md` 有对应段。
+- 仍未实测：在 0.3.0-rc.2 宿主上加载（见第 4 节）；需本人装 0.3 后看日志确认。
 
 两个实测结论（别再猜）：
 
@@ -65,5 +80,5 @@
 ### 在 0.3 环境上接着做（替换第 3 节第 3–4 步）
 
 1. 装目标版本并加载插件后，看 `~\.dsh\ops-conventions\ops-conventions.log`：`status tool registered` / `narrow tool registered` / `write tool registered` 三行齐 → 注册接口可用；缺行 → 按该行后面的原因（`defineTool is not a function`、`Cannot find module`、`ctx.tools unavailable`）改注册形态。
-2. 三行齐后再放宽 `package.json` 上界（并复核上面的预发布坑），跑第 3 节回归。
-3. `node test/host-contract.test.mjs --target=0.3.0-rc.1` 转绿 = 声明与目标版本对齐。
+2. 三行齐后跑第 3 节回归；声明已按 2026-12-15 放宽（保留 0.2 分支），若回归发现问题再按第 5 节回滚。
+3. `node test/host-contract.test.mjs --target=0.3.0-rc.2` 转绿 = 声明与目标版本对齐。

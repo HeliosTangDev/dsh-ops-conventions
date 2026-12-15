@@ -1,3 +1,11 @@
+## 0.15.0（2026-12-15）
+### 适配：DSH 0.3.0-rc.2，同时保留 0.2.2-rc.5 兼容
+- 背景：npm `@deepseek-ai/dsh` latest 已到 0.3.0-rc.2，本机仍是 0.2.2-rc.5；插件 peer 上界 `<0.3.0-0` 在安装/启用检查时会挡住 0.3。
+- 源码层核对（`dsh_source_check.js --target 0.3.0-rc.2`，27 包）：无 source-level break；`defineTool`/`ToolsService`(tools)/`agents` 服务、`session/event`、`createUserMessage` 都在，事件形状与 0.2.2-rc.5 一致 → 运行代码不改。
+- 改法：`package.json` peer 追加 `|| >=0.3.0-rc.1 <0.4.0-0`；原有 0.1/0.2 分支全部保留（当前 0.2.2-rc.5 仍被接受）。
+- 测试：`test/host-contract.test.mjs` 新增「兼容现在（0.2.2-rc.5 与 0.2 各分支）」与「0.3.0-rc.1/rc.2/0.3.0 接受、0.4 拒绝」；红门目标改 0.3.0-rc.2，红→绿；`test/peer-range.test.mjs` 常量同步。
+- 未实测：0.3.0-rc.2 宿主上的实际加载/三行注册/回归（本机未装 0.3）；详见 `docs/COMPAT-0.3.md` 第 4、6 节。
+
 ## 0.14.9（2026-12-14）
 ### 修复：窄工具 `ops_run` 改异步 spawn，不再卡住宿主事件循环
 - 现象：`ops_run` 用 `spawnSync` 同步跑脚本，子进程跑多久宿主就被卡多久（`checks-run` 约 11–19 秒、`maint-weekly` 约 57 秒）；期间界面连接无法响应，客户端重连后重新加载会话历史（界面显示「载入历史…」）。
