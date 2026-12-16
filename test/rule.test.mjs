@@ -19,6 +19,7 @@ import {
   isShellWrite,
   isTodoCheck,
   pickReviewText,
+  pickPrevReply,
   maintHintText,
   signalSummary,
   signalHintText,
@@ -713,4 +714,17 @@ test("raw-write gate：writeWhitelist 自动并入禁区（去重、目录前缀
 
   assert.deepEqual(rawWritePathsFrom({}), []);
   assert.deepEqual(rawWritePathsFrom(null), []);
+});
+
+// ---- pickPrevReply：新会话不借用别的会话的回复（2026-12-16） ----
+test("pickPrevReply：新会话没有自己的回复时，不拿全局（别的会话）回复", () => {
+  assert.equal(pickPrevReply({ own: "", global: "old-session-reply", hasSession: true }), "");
+});
+
+test("pickPrevReply：有会话时优先用本会话上一条回复", () => {
+  assert.equal(pickPrevReply({ own: "own-reply", global: "other-session", hasSession: true }), "own-reply");
+});
+
+test("pickPrevReply：无会话（子代理等）保留全局兜底", () => {
+  assert.equal(pickPrevReply({ own: "", global: "last-reply", hasSession: false }), "last-reply");
 });

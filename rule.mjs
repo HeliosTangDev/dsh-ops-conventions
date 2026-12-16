@@ -829,6 +829,21 @@ export function pickReviewText({ prevTurn = "", prev = "", cached = "" } = {}) {
   return String(prevTurn || prev || cached || "");
 }
 
+/**
+ * Pick the previous reply a reply-scan / todo-reply guard may compare against (2026-12-16).
+ * A real session is judged only by its OWN previous reply; a brand-new session has none yet,
+ * so it must fall back to the current turn's text instead of another session's reply
+ * (the old `|| prevReplyGlobal` fallback made a new session inherit the previous session's
+ * reply: stale version warnings and false "missing todo id" denials).
+ * Only callers without a session (subagents etc.) keep the global fallback.
+ * @param {{own?: string, global?: string, hasSession?: boolean}} parts
+ */
+export function pickPrevReply({ own = "", global = "", hasSession = false } = {}) {
+  const ownText = String(own ?? "");
+  if (ownText) return ownText;
+  return hasSession ? "" : String(global ?? "");
+}
+
 // ---- ops_write guard (2026-11-21) ----
 // A host-side write tool that skips the sandbox, so the authorization must live here:
 // absolute paths only, a configured whitelist (exact file or directory prefix), no

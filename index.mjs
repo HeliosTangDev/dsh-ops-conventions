@@ -66,6 +66,7 @@ import {
   shouldInject,
   skillsDirCandidates,
   pickReviewText,
+  pickPrevReply,
 } from "./rule.mjs";
 
 export const name = "dsh-ops-conventions";
@@ -825,7 +826,7 @@ export function apply(ctx, config = {}) {
           const intermediate = lastIsTool || prevHasToolCalls;
           if (intermediate) log(`reply scan skipped: intermediate last=${lastRole} prevTool=${prevHasToolCalls}`);
           const cachedText = String(lastAsstBySid.get(sid) || "");
-          const prevTurn = String(prevReplyBySid.get(sid) || "") || prevReplyGlobal;
+          const prevTurn = pickPrevReply({ own: prevReplyBySid.get(sid), global: prevReplyGlobal, hasSession: !!sess });
           // 2026-11-20: reply-check must scan the stitched reply, not the last streamed chunk
           // (a final chunk starting after "## 待办" made reply-sections-no-todo fire falsely).
           const txt = pickReviewText({ prevTurn, prev: prev ? extractText(prev) : "", cached: cachedText });
@@ -991,7 +992,7 @@ export function apply(ctx, config = {}) {
           try {
             const sidR = sess ? (sess.id ?? "default") : "default";
             const replyTxt = pickReviewText({
-              prevTurn: String(prevReplyBySid.get(sidR) || "") || prevReplyGlobal,
+              prevTurn: pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess }),
               cached: String(lastAsstBySid.get(sidR) || ""),
             });
             const rep = readJsonFile(todoReplyFile);

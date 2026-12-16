@@ -257,3 +257,55 @@ test("回复核对门：同一违规只硬拦一次，同轮第二次放行（�
   const second = await tryTool(handlers, s, "write");
   assert.equal(second.kind, "allow", "同轮第二次应降级放行");
 });
+
+// ---- 2026-12-16：新会话不得借用上一个会话的回复 ----
+function captureAssistant(handlers, sess, text) {
+  handlers.get("session/event")(sess, {
+    type: "assistant/message",
+    data: { role: "assistant", content: [{ type: "text", text }] },
+  });
+}
+function endTurn(handlers, sess) {
+  handlers.get("session/event")(sess, { type: "turn/start", data: {} });
+}
+
+test("待办段核对：新会话不拿上一个会话的回复判（2026-12-16）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+  });
+  const oldSess = session("s-old-reply");
+  await enterTurn(handlers, oldSess, "收尾");
+  captureAssistant(handlers, oldSess, "任务已收尾，17/18 PASS");
+  endTurn(handlers, oldSess);
+
+  const fresh = session("s-new-reply");
+  await enterTurn(handlers, fresh, "优化新会话");
+  markRead(handlers, fresh, indexPath);
+  captureAssistant(handlers, fresh, "## 待办\n- verify-x（ASK）");
+  const res = await tryTool(handlers, fresh, "write");
+  assert.equal(res.kind, "allow", "新会话本轮已写待办段，不该再被上一个会话的回复判缺 id");
+});
+
+test("回复核对：新会话不被上一个会话的回复触发（2026-12-16）", async () => {
+  const replyChecks = [
+    { id: "status-needs-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" },
+  ];
+  const { handlers, indexPath } = await loadPlugin({ replyChecks, replyCheckBlock: true });
+  const oldSess = session("s-old-check");
+  captureAssistant(handlers, oldSess, "现场 bell=v140");
+  endTurn(handlers, oldSess);
+
+  const fresh = session("s-new-check");
+  const r = await enterTurn(handlers, fresh, "优化新会话");
+  assert.ok(!JSON.stringify(r.messages).includes("回复核对"), "新会话不该被旧会话的回复触发回复核对");
+  markRead(handlers, fresh, indexPath);
+  assert.equal((await tryTool(handlers, fresh, "write")).kind, "allow");
+});
