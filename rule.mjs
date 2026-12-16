@@ -844,6 +844,16 @@ export function pickPrevReply({ own = "", global = "", hasSession = false } = {}
   return hasSession ? "" : String(global ?? "");
 }
 
+/**
+ * Is this tool-result message the reason text of a conventions guard denial? (2026-12-16)
+ * Guard denials are already recorded as kind=deny; the host also reports them as a failed
+ * tool result, so signals must not count the same event again as kind=fail.
+ */
+export function isGuardDenyMessage(msg) {
+  const s = String(msg ?? "");
+  return s.includes("「操作约定｜") || s.startsWith("[操作约定") || s.startsWith("ops_run 被拒：");
+}
+
 // ---- ops_write guard (2026-11-21) ----
 // A host-side write tool that skips the sandbox, so the authorization must live here:
 // absolute paths only, a configured whitelist (exact file or directory prefix), no
@@ -927,10 +937,44 @@ export function todoReplyMisses({ replyText = "", todoLast = null, maxAgeMs = 0,
     .filter(Boolean);
   if (!pending.length) return [];
   const text = String(replyText ?? "");
-  const m = text.match(/##\s*待办([\s\S]*?)(?=\n##\s|\n?$)/);
-  const section = m ? m[1] : "";
-  if (!section) return pending;
+  const section = todoSectionOf(text);
+  if (!section.trim()) return pending;
   return pending.filter((id) => !section.includes(id));
+}
+
+/**
+ * 取回复里的「待办」段正文（2026-12-16）。
+ * 只认行首标题（## 待办 或单独一行 **待办**），并跳过代码围栏里的行；正文里用行内代码
+ * 提到标题字样不算小节开头（此前把说明里的 `## 待办` 当成小节，整段解析错位、漏报待办）。
+ */
+function todoSectionOf(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  let inFence = false;
+  let inTodo = false;
+  const out = [];
+  for (const line of lines) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      if (inTodo) out.push(line);
+      continue;
+    }
+    if (!inFence) {
+      const atx = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+      if (atx) {
+        if (inTodo) break;
+        inTodo = /^待办/.test(atx[1].trim());
+        continue;
+      }
+      const bold = line.match(/^\s{0,3}\*\*\s*([^*]+?)\s*\*\*\s*[:：]?\s*$/);
+      if (bold) {
+        if (inTodo) break;
+        inTodo = /^待办/.test(bold[1].trim());
+        continue;
+      }
+    }
+    if (inTodo) out.push(line);
+  }
+  return out.join("\n");
 }
 
 /**

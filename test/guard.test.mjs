@@ -309,3 +309,69 @@ test("回复核对：新会话不被上一个会话的回复触发（2026-12-16�
   markRead(handlers, fresh, indexPath);
   assert.equal((await tryTool(handlers, fresh, "write")).kind, "allow");
 });
+
+// ---- 改进池 2026-12-16 ----
+test("信号：守卫拒绝只记 deny，不再重复记 fail（2026-12-16）", async () => {
+  const { dir } = await loadPlugin();
+  const signalsFile = join(dir, "signals.log");
+  const { handlers } = await loadPlugin({ signalsFile });
+  const s = session("s-sig");
+  await enterTurn(handlers, s, "改脚本");
+  const denied = await tryTool(handlers, s, "write");
+  assert.equal(denied.kind, "deny");
+  handlers.get("tools/result")(
+    { name: "write", arguments: {}, agent: { session: s } },
+    { isError: true, error: denied.reason },
+  );
+  let logText = readFileSync(signalsFile, "utf8");
+  assert.ok(logText.includes("kind=deny"));
+  assert.ok(!logText.includes("kind=fail"), "守卫拒绝不应再记 fail");
+  handlers.get("tools/result")(
+    { name: "write", arguments: {}, agent: { session: s } },
+    { isError: true, error: "old_string was not found" },
+  );
+  logText = readFileSync(signalsFile, "utf8");
+  assert.ok(logText.includes("kind=fail"), "真实失败仍要记 fail");
+});
+
+test("回复核对：同一过期时间只拦一次，后续步骤不再拦（2026-12-16）", async () => {
+  const replyChecks = [{ id: "never-hit", pattern: "ZZZ_NEVER", message: "never" }];
+  const replyTimeCheck = { id: "status-time-stale", trigger: "bell=v\\d+|现场状态", maxAgeMinutes: 10, maxFutureMinutes: 5 };
+  const { handlers, indexPath } = await loadPlugin({
+    replyChecks,
+    replyCheckBlock: true,
+    versionWarning: true,
+    replyTimeCheck,
+  });
+  const stale = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17 @00:01" }] };
+  const s = session("s-reply-time");
+  await enterTurn(handlers, s, "继续", [stale]);
+  markRead(handlers, s, indexPath);
+  assert.equal((await tryTool(handlers, s, "write")).kind, "deny", "第一次应硬拦");
+  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一步第二次放行");
+  await enterTurn(handlers, s, "再继续", [stale]);
+  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一过期时间只拦一次");
+});
+
+test("待办段核对：本轮文本已列出就不看上一轮回复（2026-12-16）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-cached-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+  });
+  const s = session("s-todo-cached");
+  await enterTurn(handlers, s, "上一轮");
+  captureAssistant(handlers, s, "## 待办\n- 无");
+  endTurn(handlers, s);
+  await enterTurn(handlers, s, "继续");
+  markRead(handlers, s, indexPath);
+  captureAssistant(handlers, s, "## 待办\n- verify-x（ASK）");
+  const res = await tryTool(handlers, s, "write");
+  assert.equal(res.kind, "allow", "本轮文本已列出待办 id，不该被上一轮回复否决");
+});

@@ -67,6 +67,7 @@ import {
   skillsDirCandidates,
   pickReviewText,
   pickPrevReply,
+  isGuardDenyMessage,
 } from "./rule.mjs";
 
 export const name = "dsh-ops-conventions";
@@ -539,6 +540,8 @@ export function apply(ctx, config = {}) {
   const staleWarnedBySid = new Map();
   const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
   let replyViolationGlobal = null; // 无 session（子代理等）时兜底
+  const REPLY_TIME_BLOCKED = Symbol.for("dsh.opsConventions.replyTimeBlocked");
+  let replyTimeBlockedGlobal = new Set(); // 无 session 时：已硬拦过的过期时间签名
 
   // 在回复产生时缓存最后一条 assistant 文本（pre-step 的 messages 里看不到 assistant，
   // 这里用 session/event 抓，供下一轮版本核对使用）。
@@ -868,14 +871,28 @@ export function apply(ctx, config = {}) {
             }
             if (replyChecks.length) {
               let hits = checkReply(txt, replyChecks);
-              if (replyTimeCheck) hits = hits.concat(checkReplyTime(txt, { ...replyTimeCheck, nowMs: Date.now() }));
+              let timeHits = [];
+              if (replyTimeCheck) {
+                timeHits = checkReplyTime(txt, { ...replyTimeCheck, nowMs: Date.now() });
+                hits = hits.concat(timeHits);
+              }
               const key = hits.map((h) => h.id).sort().join(",");
+              // 2026-12-16: 「上一条回复的时间已过期」这类违规会被每个 step 重扫；同一条旧回复
+              // 只硬拦一次（签名 = 规则 id + 命中的时间文本），避免后续每个步骤/回合首个写都被拦。
+              const timeOnly = timeHits.length > 0 && hits.length === timeHits.length;
+              const sig = timeOnly
+                ? timeHits.map((h) => `${h.id}:${h.match || ""}`).sort().join("&")
+                : "";
+              const blocked = sess
+                ? sess[REPLY_TIME_BLOCKED] || (sess[REPLY_TIME_BLOCKED] = new Set())
+                : replyTimeBlockedGlobal;
+              const alreadyBlocked = !!sig && blocked.has(sig);
               log(`reply-scan len=${txt.length} hits=${hits.length} ids=${key || "-"} head=${JSON.stringify(txt.slice(0, 60))}`);
-              if (hits.length) {
+              if (hits.length && !alreadyBlocked) {
                 // 记录违规（供门禁使用）；同一 key 连续出现则 turns+1
                 const prev = sess ? sess[REPLY_VIOLATION] : replyViolationGlobal;
                 const turns = prev && prev.key === key ? (prev.turns || 1) + 1 : 1;
-                const rec = { key, ids: hits.map((h) => h.id), turns };
+                const rec = { key, ids: hits.map((h) => h.id), turns, sig };
                 if (sess) sess[REPLY_VIOLATION] = rec; else replyViolationGlobal = rec;
                 if (replyWarnedBySid.get(sid) !== key) {
                   replyWarnedBySid.set(sid, key);
@@ -901,9 +918,13 @@ export function apply(ctx, config = {}) {
                     }),
                   ];
                 }
+              } else if (hits.length && alreadyBlocked) {
+                if (sess) delete sess[REPLY_VIOLATION]; else replyViolationGlobal = null;
+                log(`reply-check already blocked (same stale time) session=${sid} sig=${sig}`);
               } else if (sess ? sess[REPLY_VIOLATION] : replyViolationGlobal) {
                 if (sess) delete sess[REPLY_VIOLATION]; else replyViolationGlobal = null;
                 replyWarnedBySid.delete(sid);
+                if (sess) delete sess[REPLY_TIME_BLOCKED]; else replyTimeBlockedGlobal = new Set();
                 log(`reply-check cleared session=${sid}`);
               }
             }
@@ -975,6 +996,12 @@ export function apply(ctx, config = {}) {
               rv.denied = (rv.denied || 0) + 1;
               log(`guard deny-reply-check ids=${rv.key} session=${sess ? (sess.id ?? "default") : "none"} tool=${exec.name}`);
               appendSignal("deny", sess ? (sess.id ?? "default") : "default", exec.name, "gate=reply-check:" + rv.key);
+              if (rv.sig) {
+                const blocked = sess
+                  ? sess[REPLY_TIME_BLOCKED] || (sess[REPLY_TIME_BLOCKED] = new Set())
+                  : replyTimeBlockedGlobal;
+                blocked.add(rv.sig);
+              }
               return {
                 kind: "deny",
                 reason:
@@ -991,10 +1018,10 @@ export function apply(ctx, config = {}) {
         if (todoReplyGate && todoReplyFile) {
           try {
             const sidR = sess ? (sess.id ?? "default") : "default";
-            const replyTxt = pickReviewText({
-              prevTurn: pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess }),
-              cached: String(lastAsstBySid.get(sidR) || ""),
-            });
+            const curText = String(lastAsstBySid.get(sidR) || "");
+            // 2026-12-16: 本轮已经写了文本就用本轮的（同一个回合里新出现的待办靠本轮文本报；
+            // 否则中途换 step/重载后 prevTurn 会把本轮文本盖掉，永远判缺）。
+            const replyTxt = curText || pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess });
             const rep = readJsonFile(todoReplyFile);
             const misses = todoReplyMisses({
               replyText: replyTxt,
@@ -1127,7 +1154,10 @@ export function apply(ctx, config = {}) {
   ctx.on("tools/result", (exec, result) => {
     try {
       if (result?.isError) {
-        appendSignal("fail", exec?.agent?.session?.id ?? "default", exec?.name, fmtSignalMsg(result?.error ?? result?.message ?? "isError"));
+        const msg = fmtSignalMsg(result?.error ?? result?.message ?? "isError");
+        // 2026-12-16: 门禁拒绝本身已经记了 kind=deny，宿主又把它报成失败的 tool result，
+        // 同一件事不能再记一次 kind=fail（信号数字要反映真实故障）。
+        if (!isGuardDenyMessage(msg)) appendSignal("fail", exec?.agent?.session?.id ?? "default", exec?.name, msg);
         return;
       }
       const sess = exec?.agent?.session;

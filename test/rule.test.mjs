@@ -44,6 +44,7 @@ import {
   mergeGateMarks,
   selectGateMarkFilesToDelete,
   isWriteOrExecTool,
+  isGuardDenyMessage,
   checkReplyTime,
   pickAssistantText,
   isSummaryLike,
@@ -53,6 +54,30 @@ import {
   denyWriteHit,
   rawWriteHit,
 } from "../rule.mjs";
+
+// ---- 改进池 2026-12-16：守卫拒绝不算真实失败 / 待办段解析 ----
+test("isGuardDenyMessage：守卫拒绝理由不算真实失败", () => {
+  assert.equal(isGuardDenyMessage("「操作约定｜待办段核对」上一条回复漏了"), true);
+  assert.equal(isGuardDenyMessage("[操作约定 v140｜硬拦截 gate=index] 本会话还没 read 约定索引"), true);
+  assert.equal(isGuardDenyMessage("ops_run 被拒：script not allowed for this workspace"), true);
+  assert.equal(isGuardDenyMessage("old_string was not found"), false);
+  assert.equal(isGuardDenyMessage(""), false);
+});
+
+test("todoReplyMisses：正文行内提到标题字样不算小节开头", () => {
+  const txt = "说明：回复用 `## 待办` 这样的标题。\n\n## 待办\n- f28sg-one-lecture-summary-pending（ASK）\n## 自检\n- 无";
+  assert.deepEqual(todoReplyMisses({ replyText: txt, todoLast }), []);
+});
+
+test("todoReplyMisses：代码围栏里的标题行不算", () => {
+  const txt = "```md\n## 待办\n- 无\n```\n\n## 待办\n- f28sg-one-lecture-summary-pending\n## 自检\n- 无";
+  assert.deepEqual(todoReplyMisses({ replyText: txt, todoLast }), []);
+});
+
+test("todoReplyMisses：粗体待办小节（**待办**）同样识别", () => {
+  const txt = "**待办**\n- f28sg-one-lecture-summary-pending（ASK）\n**自检**\n- 无";
+  assert.deepEqual(todoReplyMisses({ replyText: txt, todoLast }), []);
+});
 
 test("reminderText：通用版只给版本 + 清单路径，不夹带个人约定", () => {
   const t = reminderText("7", "D:/me/skills/INDEX.md");
