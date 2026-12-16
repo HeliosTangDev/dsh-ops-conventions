@@ -688,6 +688,11 @@ test("todoReplyMisses: no todo section at all -> all pending miss", () => {
   assert.deepEqual(todoReplyMisses({ replyText: "只有正文", todoLast }), ["f28sg-one-lecture-summary-pending"]);
 });
 
+test("todoReplyMisses: 空回复不算漏报（2026-12-16，重载/无回复时不拦）", () => {
+  assert.deepEqual(todoReplyMisses({ replyText: "", todoLast }), []);
+  assert.deepEqual(todoReplyMisses({ replyText: "  \n\t ", todoLast }), []);
+});
+
 test("todoReplyMisses: stale snapshot is ignored", () => {
   const txt = "正文\n## 待办\n- 无\n## 自检\n- 无";
   const nowMs = Date.parse("2026-11-21T12:00:00+08:00");

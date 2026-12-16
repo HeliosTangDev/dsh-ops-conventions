@@ -375,3 +375,29 @@ test("待办段核对：本轮文本已列出就不看上一轮回复（2026-12-
   const res = await tryTool(handlers, s, "write");
   assert.equal(res.kind, "allow", "本轮文本已列出待办 id，不该被上一轮回复否决");
 });
+
+test("待办段核对：中间工具步不触发（进度句不必带 ## 待办，2026-12-16）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-intermediate-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+  });
+  const s = session("s-todo-intermediate");
+  await enterTurn(handlers, s, "开始");
+  markRead(handlers, s, indexPath);
+  captureAssistant(handlers, s, "正在处理，稍等");
+  const toolCall = {
+    role: "assistant",
+    content: [{ type: "text", text: "正在处理，稍等" }],
+    tool_calls: [{ id: "call-1", type: "function", function: { name: "read", arguments: "{}" } }],
+  };
+  await enterTurn(handlers, s, "继续", [toolCall]);
+  const res = await tryTool(handlers, s, "write");
+  assert.equal(res.kind, "allow", "中间工具步不该被待办段核对拦（只有回合最终回复才该带待办段）");
+});

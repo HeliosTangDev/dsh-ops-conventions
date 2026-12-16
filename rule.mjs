@@ -937,6 +937,8 @@ export function todoReplyMisses({ replyText = "", todoLast = null, maxAgeMs = 0,
     .filter(Boolean);
   if (!pending.length) return [];
   const text = String(replyText ?? "");
+  // 2026-12-16: 上一条回复为空（刚重载/尚未回复）时不算漏报，不拦。
+  if (!text.trim()) return [];
   const section = todoSectionOf(text);
   if (!section.trim()) return pending;
   return pending.filter((id) => !section.includes(id));

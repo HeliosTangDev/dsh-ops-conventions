@@ -538,6 +538,9 @@ export function apply(ctx, config = {}) {
   let prevReplyGlobal = "";           // fallback: last completed reply regardless of session id
   let lastAccSid = "";                // session id that produced lastAsstBySid's newest content
   const staleWarnedBySid = new Map();
+  // 2026-12-16: 每个会话最近一次 pre-step 是不是「中间工具步」（上一条 assistant 带 tool_calls / 最后是 tool 结果）。
+  // 待办段核对只查回合最终回复，中间进度句不必带 ## 待办（否则每条进度都被硬拦、被迫重复两段）。
+  const lastReplyIntermediate = new Map();
   const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
   let replyViolationGlobal = null; // 无 session（子代理等）时兜底
   const REPLY_TIME_BLOCKED = Symbol.for("dsh.opsConventions.replyTimeBlocked");
@@ -613,6 +616,33 @@ export function apply(ctx, config = {}) {
         const sid = agent?.session?.id ?? agent?.id ?? "default";
         const gateHit = sess ? sess[GATE] === version : delivered.get(sid) === version;
         let messages = decision.messages;
+
+        // 2026-12-16: 中间工具步判定（与回复核对同一口径），待办段核对据此跳过中间进度句。
+        try {
+          const im = inMessages || [];
+          const dm = decision.messages || [];
+          const isA = (m) => m && (m.role === "assistant" || m.role === "model" || m.type === "assistant");
+          const pickA = (arr) => {
+            const a = arr.filter(isA);
+            return a.length ? a[a.length - 1] : null;
+          };
+          const prevA = pickA(dm) || pickA(im);
+          const lastM = im.length ? im[im.length - 1] : dm.length ? dm[dm.length - 1] : null;
+          const lr = String(lastM?.role ?? lastM?.type ?? "");
+          const lastIsToolMsg =
+            /^(tool|function|tool_result|tool-result)$/i.test(lr) ||
+            !!(lastM && (lastM.tool_call_id || lastM.toolCallId));
+          const prevToolCalls = !!(
+            prevA &&
+            ((Array.isArray(prevA.tool_calls) && prevA.tool_calls.length) ||
+              (Array.isArray(prevA.toolCalls) && prevA.toolCalls.length) ||
+              (Array.isArray(prevA.content) &&
+                prevA.content.some((x) => x && ["tool_use", "tool-call", "tool_call"].includes(x.type))))
+          );
+          lastReplyIntermediate.set(sid, lastIsToolMsg || prevToolCalls);
+        } catch (e) {
+          log(`intermediate detect error: ${e?.message ?? String(e)}`);
+        }
 
         if (!gateHit) {
           if (sess) sess[GATE] = version;
@@ -1018,27 +1048,32 @@ export function apply(ctx, config = {}) {
         if (todoReplyGate && todoReplyFile) {
           try {
             const sidR = sess ? (sess.id ?? "default") : "default";
-            const curText = String(lastAsstBySid.get(sidR) || "");
-            // 2026-12-16: 本轮已经写了文本就用本轮的（同一个回合里新出现的待办靠本轮文本报；
-            // 否则中途换 step/重载后 prevTurn 会把本轮文本盖掉，永远判缺）。
-            const replyTxt = curText || pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess });
-            const rep = readJsonFile(todoReplyFile);
-            const misses = todoReplyMisses({
-              replyText: replyTxt,
-              todoLast: rep,
-              maxAgeMs: todoReplyMaxAgeMs,
-              nowMs: Date.now(),
-            });
-            if (misses.length) {
-              log(`guard deny-todo-reply ids=${misses.join(",")} session=${sidR} tool=${exec.name}`);
-              appendSignal("deny", sidR, exec.name, "gate=todo-reply");
-              return {
-                kind: "deny",
-                reason:
-                  "「操作约定｜待办段核对」上一条回复的「## 待办」段漏了本轮待办：" +
-                  misses.join("、") +
-                  "。按 todo_check 输出补齐（含 ASK 逐条列出）后，再重试本次写操作。",
-              };
+            if (lastReplyIntermediate.get(sidR)) {
+              // 2026-12-16: 中间工具步不查（进度句不必带 ## 待办；只查回合最终回复）。
+              log(`todo-reply gate skipped: intermediate session=${sidR}`);
+            } else {
+              const curText = String(lastAsstBySid.get(sidR) || "");
+              // 2026-12-16: 本轮已经写了文本就用本轮的（同一个回合里新出现的待办靠本轮文本报；
+              // 否则中途换 step/重载后 prevTurn 会把本轮文本盖掉，永远判缺）。
+              const replyTxt = curText || pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess });
+              const rep = readJsonFile(todoReplyFile);
+              const misses = todoReplyMisses({
+                replyText: replyTxt,
+                todoLast: rep,
+                maxAgeMs: todoReplyMaxAgeMs,
+                nowMs: Date.now(),
+              });
+              if (misses.length) {
+                log(`guard deny-todo-reply ids=${misses.join(",")} session=${sidR} tool=${exec.name}`);
+                appendSignal("deny", sidR, exec.name, "gate=todo-reply");
+                return {
+                  kind: "deny",
+                  reason:
+                    "「操作约定｜待办段核对」上一条回复的「## 待办」段漏了本轮待办：" +
+                    misses.join("、") +
+                    "。按 todo_check 输出补齐（含 ASK 逐条列出）后，再重试本次写操作。",
+                };
+              }
             }
           } catch (err) {
             log(`todo-reply gate skipped: ${err?.message ?? String(err)}`);
