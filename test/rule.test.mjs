@@ -778,3 +778,24 @@ test("staleClaimVersions：待办段结束后的正文仍参与扫描", () => {
     ["0.3.0-rc.2"],
   );
 });
+
+// ---- staleClaimVersions：目标版本/兼容区间/上游发布语境不是本机现状声明（2026-12-16） ----
+test("staleClaimVersions：目标/兼容/上游语境里的版本不被当成现状声明", () => {
+  const live = { host: "0.2.2-rc.5", bellVersion: 141, installed: new Set(["0.15.0"]) };
+  const texts = [
+    "目前 npm 的 latest 和 next 都是 0.3.0-rc.2",
+    "目标版本 0.3.0-rc.2 已发布，本机仍 0.2.2-rc.5",
+    "peer 区间 >=0.3.0-rc.1 <0.4.0-0 接受 0.3.0-rc.2，0.4 拒绝",
+    "适配目标 0.3.0-rc.2：源码层无断裂",
+    "dist-tags 现在指向 0.3.0-rc.2",
+  ];
+  for (const text of texts) {
+    assert.deepEqual(staleClaimVersions(text, live), [], text);
+  }
+});
+
+test("staleClaimVersions：同一类正文里的本机现状声明仍被抓（反例）", () => {
+  const live = { host: "0.2.2-rc.5", bellVersion: 141, installed: new Set() };
+  const text = "当前 host 0.3.0-rc.2，还没升";
+  assert.ok(staleClaimVersions(text, live).includes("0.3.0-rc.2"), text);
+});

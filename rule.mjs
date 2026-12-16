@@ -1025,6 +1025,8 @@ export function selectGateMarkFilesToDelete(entries, opts = {}) {
 
 export function staleClaimVersions(text, live = {}) {
   const claim = /当前|现在|目前|已装|已升到|用的是|最新/;
+  // 2026-12-16: 讲目标版本／兼容区间／上游发布的句子不是本机现状声明（规则精简后误报的一类）。
+  const TARGET_CTX = /(目标版本|目标宿主|兼容|接受|区间|候选|待验证|要装|升级目标|支持范围|适配目标|\bnpm\b|registry|dist-tags|\blatest\b|\bnext\b|\bpeer\b)/i;
   const sem = /\b\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?\b/g;
   const vv = /\bv(\d{1,3})\b/g;
   const installed = live.installed instanceof Set ? live.installed : new Set();
@@ -1048,6 +1050,7 @@ export function staleClaimVersions(text, live = {}) {
       continue;
     }
     if (inTodo) continue;
+    if (TARGET_CTX.test(rawLine)) continue;
     if (!claim.test(rawLine)) continue;
     const line = rawLine.replace(RANGE, " ");
     // 2026-11-28: IPv4 里的 127.0.0 / 0.0.1 不是版本号，先算出占位区间再跳过。
