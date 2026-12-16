@@ -1,5 +1,10 @@
 ## 未发布（2026-12-17）
 
+### 修复：待办段核对不再逼着中间消息重复待办段
+- 现象：生产里中间步的 `agent/pre-step` 收到空 `messages`（日志 `dec=0 in=0`），0.15.2 的「中间工具步跳过待办段核对」判定因此恒为 false；再加上 7a8c290 的「本轮文本优先于上一条回复」，开场句/中间进度句不带待办段就被拒写，只能每条消息都写待办段（2026-12-17 本人指出「待办还在重复输出」）。
+- 改法：`index.mjs` 的中间步判定增加 `noNewMessages`（`im`/`dm` 都为空视为中间步，跳过待办段核对）；待办段核对改为对上一条回复与本轮文本分别判，**只报两边都缺的 id**（任一列出即放行）。
+- 测试：`test/guard.test.mjs` +2（上一轮已列待办、本轮开头句未列 → 放行；空 messages 的中间步不查待办段），先 RED 后 GREEN；guard 20/20，全套逐文件通过。
+
 ### 修复：跨会话 turn/start 不再搬运别的会话的本轮文本
 - 现象：主会话这一轮还没写完时，另一个会话（本次是并发子代理子会话）`turn/start`，`index.mjs` 的 `lastAccSid` 分支会把主会话的半截进度文本写进它的 `prevReplyBySid`、并删掉本轮缓存；后续依赖「上一条回复」的检查（待办段核对等）拿到错位文本（2026-12-16 23:12 实测：prevTurn 556→107，两条 edit 被拒）。
 - 改法：`rule.mjs` 新增 `sameSessionId`（只容忍 `session-`/`session_` 前缀差异）；`turn/start` 只在同一会话时才转正 `lastAccSid` 的累积文本，跨会话跳过并记 `turn/start cross-session skip` 日志；本会话自己的 turn/start 放行并记 promote 日志。

@@ -415,3 +415,50 @@ test("跨会话 turn/start 不搬运别的会话的本轮文本（2026-12-17）"
   const log2 = readFileSync(join(dir, "log.txt"), "utf8");
   assert.ok(log2.includes("turn/start promote sid=s-main-acc"), "A 自己的 turn/start 仍要转正 A 的累积文本");
 });
+
+test("待办段核对：上一轮回复已列待办，本轮开头句未列也放行（2026-12-17）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-prev-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+  });
+  const s = session("s-todo-prev-has");
+  await enterTurn(handlers, s, "上一轮");
+  captureAssistant(handlers, s, "## 待办\n- verify-x（ASK）");
+  endTurn(handlers, s);
+  await enterTurn(handlers, s, "新回合");
+  markRead(handlers, s, indexPath);
+  captureAssistant(handlers, s, "先看一下现场");
+  const res = await tryTool(handlers, s, "write");
+  assert.equal(res.kind, "allow", "上一轮回复已列待办，本轮开头句不必重复待办段");
+});
+
+test("待办段核对：生产里中间步的空 messages 视为中间步（2026-12-17）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-empty-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+  });
+  const s = session("s-todo-empty-step");
+  await enterTurn(handlers, s, "开始");
+  markRead(handlers, s, indexPath);
+  captureAssistant(handlers, s, "中间进度，没写待办段");
+  await handlers.get("agent/pre-step")(
+    { agent: { session: s }, messages: [] },
+    async () => ({ kind: "enter", messages: [] }),
+  );
+  const res = await tryTool(handlers, s, "write");
+  assert.equal(res.kind, "allow", "中间步的空 messages 不该被待办段核对拦");
+});

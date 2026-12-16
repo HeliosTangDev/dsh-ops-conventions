@@ -648,7 +648,10 @@ export function apply(ctx, config = {}) {
               (Array.isArray(prevA.content) &&
                 prevA.content.some((x) => x && ["tool_use", "tool-call", "tool_call"].includes(x.type))))
           );
-          lastReplyIntermediate.set(sid, lastIsToolMsg || prevToolCalls);
+          // 2026-12-17: 生产里中间步的 pre-step 收到的 messages 是空的（日志 dec=0 in=0），
+          // 单看 lastIsToolMsg/prevToolCalls 会判 false；空 messages 直接视为中间步。
+          const noNewMessages = im.length === 0 && dm.length === 0;
+          lastReplyIntermediate.set(sid, noNewMessages || lastIsToolMsg || prevToolCalls);
         } catch (e) {
           log(`intermediate detect error: ${e?.message ?? String(e)}`);
         }
@@ -1062,16 +1065,19 @@ export function apply(ctx, config = {}) {
               log(`todo-reply gate skipped: intermediate session=${sidR}`);
             } else {
               const curText = String(lastAsstBySid.get(sidR) || "");
-              // 2026-12-16: 本轮已经写了文本就用本轮的（同一个回合里新出现的待办靠本轮文本报；
-              // 否则中途换 step/重载后 prevTurn 会把本轮文本盖掉，永远判缺）。
-              const replyTxt = curText || pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess });
+              // 2026-12-17: 上一条回复与「本轮文本」任一列出待办就放行（只报两边都缺的 id）；
+              // 这样中间/开场句不必重复待办段（旧版取最长文本判，逼出重复输出）。
+              const prevText = pickPrevReply({ own: prevReplyBySid.get(sidR), global: prevReplyGlobal, hasSession: !!sess });
               const rep = readJsonFile(todoReplyFile);
-              const misses = todoReplyMisses({
-                replyText: replyTxt,
+              const missOf = (text) => todoReplyMisses({
+                replyText: text,
                 todoLast: rep,
                 maxAgeMs: todoReplyMaxAgeMs,
                 nowMs: Date.now(),
               });
+              const missesPrev = missOf(prevText);
+              const missesCur = missOf(curText);
+              const misses = missesPrev.filter((id) => missesCur.includes(id));
               if (misses.length) {
                 log(`guard deny-todo-reply ids=${misses.join(",")} session=${sidR} tool=${exec.name}`);
                 appendSignal("deny", sidR, exec.name, "gate=todo-reply");
