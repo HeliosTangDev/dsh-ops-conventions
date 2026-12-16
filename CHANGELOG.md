@@ -1,3 +1,11 @@
+## 未发布（2026-12-17）
+
+### 修复：跨会话 turn/start 不再搬运别的会话的本轮文本
+- 现象：主会话这一轮还没写完时，另一个会话（本次是并发子代理子会话）`turn/start`，`index.mjs` 的 `lastAccSid` 分支会把主会话的半截进度文本写进它的 `prevReplyBySid`、并删掉本轮缓存；后续依赖「上一条回复」的检查（待办段核对等）拿到错位文本（2026-12-16 23:12 实测：prevTurn 556→107，两条 edit 被拒）。
+- 改法：`rule.mjs` 新增 `sameSessionId`（只容忍 `session-`/`session_` 前缀差异）；`turn/start` 只在同一会话时才转正 `lastAccSid` 的累积文本，跨会话跳过并记 `turn/start cross-session skip` 日志；本会话自己的 turn/start 放行并记 promote 日志。
+- 测试：rule +1（sameSessionId）、guard +1（跨会话 turn/start 不搬运；本会话仍转正），先 RED 后 GREEN；rule 82/82、guard 18/18，全套逐文件通过。
+- 子会话识别：未加特殊逻辑；子会话身份可从 session projcache 的 `subagent` 行辨认（本次 `272ba975…` 有 `subagent.identity`），留作可选项。
+
 ## 0.15.2（2026-12-16）
 
 ### 修复：待办段核对不再在中间工具步 / 空回复上硬拦；自检句明确「同一件事不两段重复」

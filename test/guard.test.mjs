@@ -401,3 +401,17 @@ test("待办段核对：中间工具步不触发（进度句不必带 ## 待办�
   const res = await tryTool(handlers, s, "write");
   assert.equal(res.kind, "allow", "中间工具步不该被待办段核对拦（只有回合最终回复才该带待办段）");
 });
+
+test("跨会话 turn/start 不搬运别的会话的本轮文本（2026-12-17）", async () => {
+  const { handlers, dir } = await loadPlugin();
+  const a = session("s-main-acc");
+  const b = session("s-other-acc");
+  captureAssistant(handlers, a, "A半截进度");
+  handlers.get("session/event")(b, { type: "turn/start", data: {} });
+  const log1 = readFileSync(join(dir, "log.txt"), "utf8");
+  assert.ok(log1.includes("turn/start cross-session skip"), "别的会话启动应跳过搬运并留日志");
+  assert.ok(!log1.includes("turn/start promote sid=s-main-acc"), "别的会话启动时不应提前转正 A 的半截文本");
+  handlers.get("session/event")(a, { type: "turn/start", data: {} });
+  const log2 = readFileSync(join(dir, "log.txt"), "utf8");
+  assert.ok(log2.includes("turn/start promote sid=s-main-acc"), "A 自己的 turn/start 仍要转正 A 的累积文本");
+});

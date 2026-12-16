@@ -53,7 +53,15 @@ import {
   rawWritePathsFrom,
   denyWriteHit,
   rawWriteHit,
+  sameSessionId,
 } from "../rule.mjs";
+
+test("sameSessionId：只容忍 session- 前缀写法差异，不同 uuid 不算同一会话", () => {
+  assert.equal(sameSessionId("session-765a4d45-x", "765a4d45-x"), true);
+  assert.equal(sameSessionId("session_765a4d45-x", "765a4d45-x"), true);
+  assert.equal(sameSessionId("session-765a4d45-x", "272ba975-y"), false);
+  assert.equal(sameSessionId("", "x"), false);
+});
 
 // ---- 改进池 2026-12-16：守卫拒绝不算真实失败 / 待办段解析 ----
 test("isGuardDenyMessage：守卫拒绝理由不算真实失败", () => {

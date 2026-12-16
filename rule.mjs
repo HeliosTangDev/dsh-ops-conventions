@@ -634,6 +634,17 @@ export function normalizeSessionId(sid) {
   return String(sid ?? "").trim().replace(/^session[-_]/i, "");
 }
 
+/**
+ * 两个会话 id 是否指同一个会话（2026-12-17）：只容忍 session- / session_ 前缀写法差异，
+ * 不同 uuid 一律算不同会话（跨会话 turn/start 不得搬运别会话的本轮文本）。
+ */
+export function sameSessionId(a, b) {
+  const na = normalizeSessionId(a);
+  const nb = normalizeSessionId(b);
+  if (!na || !nb) return false;
+  return na === nb;
+}
+
 /** 投影缓存文件的候选文件名（真实文件名形如 session-<uuid>.json，兼容裸 uuid） */
 export function projectionFileCandidates(sid) {
   const base = normalizeSessionId(sid);

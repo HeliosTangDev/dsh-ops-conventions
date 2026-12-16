@@ -68,6 +68,7 @@ import {
   pickReviewText,
   pickPrevReply,
   isGuardDenyMessage,
+  sameSessionId,
 } from "./rule.mjs";
 
 export const name = "dsh-ops-conventions";
@@ -573,15 +574,23 @@ export function apply(ctx, config = {}) {
         if (done.trim()) {
           prevReplyBySid.set(sid0, done);
           prevReplyGlobal = done;
+          log(`turn/start promote sid=${sid0} chars=${done.length}`);
         }
-        // also move the key that actually accumulated text, in case the ids differ
+        // 2026-12-17: 只有同一会话（容忍 session- 前缀写法差异）才把累积文本转正；
+        // 别的会话（并发子代理子会话等）turn/start 不能把本会话正在写的半截文本
+        // 当成「上一轮回复」、也不能删本会话的本轮缓存（2026-12-16 实际踩到）。
         if (lastAccSid && lastAccSid !== sid0) {
-          const acc = String(lastAsstBySid.get(lastAccSid) || "");
-          if (acc.trim()) {
-            prevReplyBySid.set(lastAccSid, acc);
-            prevReplyGlobal = acc;
+          if (sameSessionId(lastAccSid, sid0)) {
+            const acc = String(lastAsstBySid.get(lastAccSid) || "");
+            if (acc.trim()) {
+              prevReplyBySid.set(lastAccSid, acc);
+              prevReplyGlobal = acc;
+              log(`turn/start promote same-session sid=${lastAccSid} from=${sid0} chars=${acc.length}`);
+            }
+            lastAsstBySid.delete(lastAccSid);
+          } else {
+            log(`turn/start cross-session skip sid=${sid0} lastAcc=${lastAccSid}`);
           }
-          lastAsstBySid.delete(lastAccSid);
         }
         lastAsstBySid.delete(sid0);
       }
