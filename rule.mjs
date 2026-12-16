@@ -989,7 +989,21 @@ export function staleClaimVersions(text, live = {}) {
   const out = [];
   // 依赖范围表达式（>=x <y / ^x / ~x / x || y）描述的是"要求"，不是"本机现状"。
   const RANGE = /(?:>=|<=|>|<|~|\^)\s*\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?|\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\s*\|\|/g;
+  // 2026-12-16: 「待办」段列的是待处理/待验证的目标版本，不是现状声明，整段不参与扫描。
+  // 只认标题行（## 待办 或 单独的 **待办**），遇到下一个标题即退出该段。
+  let inTodo = false;
   for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const atx = rawLine.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+    if (atx) {
+      inTodo = /^待办/.test(atx[1].trim());
+      continue;
+    }
+    const bold = rawLine.match(/^\s{0,3}\*\*\s*([^*]+?)\s*\*\*\s*[:：]?\s*$/);
+    if (bold) {
+      inTodo = /^待办/.test(bold[1].trim());
+      continue;
+    }
+    if (inTodo) continue;
     if (!claim.test(rawLine)) continue;
     const line = rawLine.replace(RANGE, " ");
     // 2026-11-28: IPv4 里的 127.0.0 / 0.0.1 不是版本号，先算出占位区间再跳过。

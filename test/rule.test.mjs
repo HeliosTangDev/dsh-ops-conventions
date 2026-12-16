@@ -728,3 +728,28 @@ test("pickPrevReply：有会话时优先用本会话上一条回复", () => {
 test("pickPrevReply：无会话（子代理等）保留全局兜底", () => {
   assert.equal(pickPrevReply({ own: "", global: "last-reply", hasSession: false }), "last-reply");
 });
+
+// ---- staleClaimVersions：待办段里的待验证目标版本不算现状声明（2026-12-16） ----
+test("staleClaimVersions：待办段里的目标版本不被当成现状声明", () => {
+  const text = "## 待办\n- **ASK `verify-0.3-rc2`**：装 DSH 0.3.0-rc.2 后验证门铃 0.15.0（当前 live=0.2.2-rc.5）\n## 自检\n- 无";
+  assert.deepEqual(
+    staleClaimVersions(text, { host: "0.2.2-rc.5", bellVersion: 140, installed: new Set(["0.15.0"]) }),
+    [],
+  );
+});
+
+test("staleClaimVersions：正文的旧版本现状声明仍被抓（反例）", () => {
+  const text = "现场 当前 host=0.3.0-rc.2，bell=v140 @23:01";
+  assert.deepEqual(
+    staleClaimVersions(text, { host: "0.2.2-rc.5", bellVersion: 140, installed: new Set() }),
+    ["0.3.0-rc.2"],
+  );
+});
+
+test("staleClaimVersions：待办段结束后的正文仍参与扫描", () => {
+  const text = "## 待办\n- 无\n## 自检\n当前 live=0.3.0-rc.2";
+  assert.deepEqual(
+    staleClaimVersions(text, { host: "0.2.2-rc.5", bellVersion: 140, installed: new Set() }),
+    ["0.3.0-rc.2"],
+  );
+});
