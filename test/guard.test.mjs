@@ -345,12 +345,20 @@ test("回复核对：同一过期时间只拦一次，后续步骤不再拦（20
   });
   const stale = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17 @00:01" }] };
   const s = session("s-reply-time");
-  await enterTurn(handlers, s, "继续", [stale]);
-  markRead(handlers, s, indexPath);
-  assert.equal((await tryTool(handlers, s, "write")).kind, "deny", "第一次应硬拦");
-  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一步第二次放行");
-  await enterTurn(handlers, s, "再继续", [stale]);
-  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一过期时间只拦一次");
+  // 2026-12-19: 固定时钟，否则在 00:00–00:11 运行这条测试时 @00:01 仍"新鲜"（甚至在 5 分钟内未来），
+  // 每夜 00:00 的维护都会误报 guard tests failed（本轮现场 00:00/00:04 两次）。
+  const realNow = Date.now;
+  Date.now = () => new Date(2026, 11, 16, 0, 20, 0).getTime();
+  try {
+    await enterTurn(handlers, s, "继续", [stale]);
+    markRead(handlers, s, indexPath);
+    assert.equal((await tryTool(handlers, s, "write")).kind, "deny", "第一次应硬拦");
+    assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一步第二次放行");
+    await enterTurn(handlers, s, "再继续", [stale]);
+    assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "同一过期时间只拦一次");
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("待办段核对：本轮文本已列出就不看上一轮回复（2026-12-16）", async () => {
