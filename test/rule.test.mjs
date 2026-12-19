@@ -166,6 +166,21 @@ test("shell 写识别：常见写动词与 cmd 绕过被拦，只读放行", () 
   assert.equal(isShellWrite("read", { file_path: "x" }), false);
 });
 
+test("shell 写识别：无害输出重定向（2>&1 / > $null / 2>nul）不算写", () => {
+  assert.equal(isShellWrite("pwsh", { command: "Get-Date 2>&1 | Select-Object -First 1" }), false);
+  assert.equal(isShellWrite("pwsh", { command: "python x.py 2>&1 | Out-String" }), false);
+  assert.equal(isShellWrite("pwsh", { command: "Get-Date > $null" }), false);
+  assert.equal(isShellWrite("pwsh", { command: "Get-Date 2>nul" }), false);
+  // shell 跑 writeWhitelist 里的只读脚本（habit_inbox -Check/-List）也不再被当写
+  assert.equal(
+    isShellWrite("pwsh", { command: "powershell -NoProfile -ExecutionPolicy Bypass -File D:\\software\\ToolsUse\\_tools\\misc\\habit_inbox.ps1 -Check 2>&1 | Select-Object -First 5" }),
+    false,
+  );
+  // 真写文件的重定向仍然是写
+  assert.equal(isShellWrite("pwsh", { command: "echo hi > out.txt" }), true);
+  assert.equal(isShellWrite("pwsh", { command: "echo hi 2> err.txt" }), true);
+});
+
 test("校验器白名单：单条放行；显示类管道放行；串联/危险管道/文件重定向拒绝", () => {
   const ps = "powershell -NoProfile -ExecutionPolicy Bypass -File D:\\x\\todo_check.ps1";
   assert.equal(isCheckerCommandSafe("pwsh", { command: ps }), true);

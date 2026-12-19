@@ -215,11 +215,16 @@ const SHELL_WRITE = new RegExp(
   'i',
 );
 
+// 无害输出重定向：只影响输出、不写文件（2>&1 / 1>&2 / >nul / 2>nul / > $null / 2>$null 等）
+// 2026-12-19：以前被 SHELL_WRITE 的 `>>?\s*\S` 当成写，导致带 2>&1 的只读命令（habit_inbox -Check、
+// tools_check.py）命中裸写禁区（writeWhitelist 路径）被误拦。
+const HARMLESS_REDIRECT = /[0-9*]?>\s*(?:&[12]|nul\b|\$null)/gi;
+
 /** 这条命令调用是不是"要写东西"（shell 类工具专用） */
 export function isShellWrite(name, args) {
   if (!SHELL_TOOL.test(String(name ?? '').trim())) return false;
   for (const raw of collectStrings(args)) {
-    if (SHELL_WRITE.test(String(raw))) return true;
+    if (SHELL_WRITE.test(String(raw).replace(HARMLESS_REDIRECT, " "))) return true;
   }
   return false;
 }

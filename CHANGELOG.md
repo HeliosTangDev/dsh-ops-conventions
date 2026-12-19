@@ -1,5 +1,14 @@
 ## 未发布（2026-12-19）
 
+### 修复：无害输出重定向（2>&1 / > $null / 2>nul）不算 shell 写
+- 现象：只读命令带 `2>&1` 时被当写操作，命令里出现 writeWhitelist 路径（如 `habit_inbox.ps1 -Check`、`tools_check.py`）就撞「裸写禁区」被拒。
+- 根因：`isShellWrite` 的 `>>?\s*\S` 把 `2>&1` 也当文件重定向；检查器白名单里明明已剥掉这类重定向，两处口径不一致。
+- 改法：新增 `HARMLESS_REDIRECT`，`isShellWrite` 先剥掉 `2>&1/1>&2/>nul/2>nul/> $null/2>$null` 再判；真写文件（`> out.txt`）仍然是写。
+- 测试：`test/rule.test.mjs` 新增「shell 写识别：无害输出重定向」用例（先 RED 后 GREEN），全套 18 个测试文件逐个 PASS。
+
+### 调整：planGatePaths 不把工作区一次性脚本当预规划触发
+- `ToolsDev/` 的路径触发正则改为排除 `_reports/` 与 `_tasks/`（`ToolsDev/(?!_reports/|_tasks/)…`），两份 `ops-conventions*.json` 同口径；配置在插件加载时读，重载后生效。
+
 ### 本机开发 link 模式（对外发布仍用 tgz）
 - 起因：本地改代码后若未发版，重装/更新会按冻结的本地 tgz 还原，每次修复都靠发版才能保住改动。
 - 改法：`install.mjs` 新增 `--link`；已有 `link:` 依赖时无参数安装/更新会保留 link（不再改回 `file:` tgz）；link 安装使用 Junction 指向仓库，卸载只删链接不删源码目录；安装前检查 link 目标存在，失效时给出修法。**对外发布/分发仍用 tag + 不可变 tgz。**
