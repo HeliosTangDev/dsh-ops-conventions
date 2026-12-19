@@ -9,6 +9,7 @@
  *   node install.mjs <profile> --pin file:D:/x.tgz    # 钉本地包或任意 URL
  *   node install.mjs <profile> --pin=https://...      # 同上，等号写法
  *   node install.mjs <profile> --no-pin               # 只写裸版本号（pnpm 会去 npm 找，多半不可达）
+ *   node install.mjs <profile> --link                 # 本机开发：依赖指向仓库（link:），改代码重载即可
  *   node install.mjs <profile> --uninstall            # 卸载
  *
  * 它做的事：
@@ -25,7 +26,7 @@
  *   重启、双击没反应」，而且连崩 7 次都只报同一行。把「钉依赖」也收进 node 之后，
  *   装插件就是一条命令，不再需要任何人手写 PowerShell 去改这个文件。
  */
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -53,6 +54,7 @@ for (let i = 0; i < argv.length; i++) {
     if (v === undefined) fail("--pin 需要一个值：版本号 / URL / file: 路径");
     pin = v; pinGiven = true;
   } else if (a.startsWith("--pin=")) { pin = a.slice(6); pinGiven = true; }
+  else if (a === "--link") { pin = "link:" + pkgDir.replace(/\\/g, "/"); pinGiven = true; }
   else if (a === "-h" || a === "--help") { usage(); process.exit(0); }
   else if (a.startsWith("-")) fail(`未知参数: ${a}`);
   else if (!profileArg) profileArg = a;
@@ -63,6 +65,15 @@ else if (pin === "latest") pin = LATEST_TGZ;
 
 const profileDir = resolve(profileArg || process.env.DSH_PROFILE_DIR || join(homedir(), ".dsh", "profiles", "desktop"));
 const profilePkgPath = join(profileDir, "package.json");
+// 2026-12-19：本机开发用 link: 指向仓库时，重装/更新要保留 link，不再默认改回本地 tgz。
+if (!pinGiven && existsSync(profilePkgPath)) {
+  try {
+    const prevDep = String(readJson(profilePkgPath).dependencies?.[pkgName] || "");
+    if (prevDep.startsWith("link:")) pin = prevDep;
+  } catch {
+    /* 读不到清单就按默认 */
+  }
+}
 if (pin === "__LOCAL_TGZ__") {
   pin = stageLocalTgz(profileDir);
   if (!pin) {
@@ -73,11 +84,22 @@ if (pin === "__LOCAL_TGZ__") {
 const targetDir = join(profileDir, "node_modules", pkgName);
 const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
 const backupPath = `${profilePkgPath}.bak-${stamp}`;
+/** 删掉已装副本或 Junction；Junction 只删链接本身，绝不删它指向的仓库。 */
+function removeInstalledTarget() {
+  try {
+    const st = lstatSync(targetDir);
+    if (st.isSymbolicLink()) unlinkSync(targetDir);
+    else rmSync(targetDir, { recursive: true, force: true });
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
 
 function usage() {
   console.log(`用法: node install.mjs [profile 目录] [--pin <版本|URL|file:路径> | --no-pin] [--uninstall]
   profile 默认: $DSH_PROFILE_DIR 或 ~/.dsh/profiles/desktop
   依赖默认钉: file:./_local/<name>-<version>.tgz（本机不可变，避免 integrity 失配）
+  已有 link: 依赖时无参数安装会保留 link（本机开发）；--link 可把依赖切到仓库
   需要旧行为时显式 --pin latest 或 --pin <版本>`);
 }
 function fail(msg) {
@@ -170,7 +192,7 @@ if (uninstall) {
   delete profile.dependencies[pkgName];
   profile.dsh.profile.bundles = profile.dsh.profile.bundles.filter((b) => b !== pkgName);
   saveProfile(profile);
-  if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });
+  removeInstalledTarget();
   console.log(`✓ 已卸载 ${pkgName}`);
   console.log(`  profile : ${profileDir}`);
   console.log(`  清单备份: ${backupPath}`);
@@ -178,13 +200,25 @@ if (uninstall) {
   process.exit(0);
 }
 
-// 1) 复制文件（跳过 .git / node_modules）
-cpSync(pkgDir, targetDir, {
-  recursive: true,
-  force: true,
-  filter: (src) => !/[\\/](\.git|node_modules)[\\/]?$/.test(src),
-});
-if (!existsSync(join(targetDir, "package.json"))) fail("复制失败：目标目录缺少 package.json");
+// 1) 安装：link: 依赖用 Junction 指向仓库（本机开发改代码重载即生效）；否则复制文件
+const isLinkDep = typeof dep === "string" && dep.startsWith("link:");
+if (isLinkDep) {
+  const linkTarget = resolve(profileDir, dep.slice(5));
+  if (!existsSync(join(linkTarget, "package.json"))) {
+    fail(`link 目标不存在或不是插件目录: ${linkTarget}\n  修法：在最新仓库里重跑 node install.mjs <profile> --link`);
+  }
+  mkdirSync(dirname(targetDir), { recursive: true });
+  removeInstalledTarget();
+  symlinkSync(linkTarget, targetDir, process.platform === "win32" ? "junction" : "dir");
+  if (!existsSync(join(targetDir, "package.json"))) fail(`link 目标不是插件目录: ${linkTarget}`);
+} else {
+  cpSync(pkgDir, targetDir, {
+    recursive: true,
+    force: true,
+    filter: (src) => !/[\\/](\.git|node_modules)[\\/]?$/.test(src),
+  });
+  if (!existsSync(join(targetDir, "package.json"))) fail("复制失败：目标目录缺少 package.json");
+}
 
 // 2) 3) 登记
 profile.dependencies[pkgName] = dep;
@@ -195,6 +229,7 @@ console.log(`✓ 已安装 ${pkgName}@${pkg.version || "0.0.0"}`);
 console.log(`  profile : ${profileDir}`);
 console.log(`  插件目录: ${targetDir}`);
 console.log(`  依赖    : ${dep}${pin === LATEST_TGZ ? "（GitHub latest 固定名 tgz）" : ""}`);
+if (isLinkDep) console.log("  link 模式: 指向仓库；改代码后只需重载插件，不用发版/重装");
 console.log(`  清单备份: ${backupPath}`);
 if (pin === null) {
   console.log("");

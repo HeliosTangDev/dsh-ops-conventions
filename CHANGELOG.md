@@ -1,3 +1,11 @@
+## 未发布（2026-12-19）
+
+### 本机开发 link 模式（对外发布仍用 tgz）
+- 起因：本地改代码后若未发版，重装/更新会按冻结的本地 tgz 还原，每次修复都靠发版才能保住改动。
+- 改法：`install.mjs` 新增 `--link`；已有 `link:` 依赖时无参数安装/更新会保留 link（不再改回 `file:` tgz）；link 安装使用 Junction 指向仓库，卸载只删链接不删源码目录；安装前检查 link 目标存在，失效时给出修法。**对外发布/分发仍用 tag + 不可变 tgz。**
+- 验证：临时 profile `--link` → 无参数重装仍为 link → 卸载后仓库完好；desktop/web 依赖已切 link，`update-all` 后仍为 link 且 lock 已刷新；`tools_check` PLUGINVER/SYNC/BELLVER OK。
+- 说明：link 依赖把安装位置绑在源码目录上，仓库搬家需重跑 `--link`；插件页代码来源显示本地 link，不发版不产生新版本号。
+
 ## 0.15.3（2026-12-19）
 
 ### 预规划门补强：七段、路径触发、受控写/shell 写计入

@@ -41,6 +41,18 @@ node install.mjs /path/to/profile --uninstall     # 卸载
 
 在 dsh-m 市场里搜索 `dsh-ops-conventions` 安装。
 
+### 本机开发（改代码不靠发版）
+
+如果你就在仓库里改这个插件，并且希望重装/更新后改动还在，可以用开发模式：
+
+```bash
+node install.mjs /path/to/profile --link
+```
+
+- 依赖写成 `link:<仓库路径>`，`node_modules` 是指向仓库的 Junction；改完代码后关开插件一次即可。
+- 之后再跑 `install.mjs` / `update-all.mjs` 会保留已有 `link:` 依赖，不会改回本地 tgz。
+- **对外发布/分发仍然使用不可变 tgz**（`file:`/Release）；`link:` 只用于本机开发。它把安装位置绑在源码目录上，所以仓库搬家时要用新路径重跑 `--link`（脚本会报“link 目标不存在”）。
+
 ## 配置
 
 在 profile 的 `cordis.patch.yml` 里追加（所有字段都可选，不配也能用）：
