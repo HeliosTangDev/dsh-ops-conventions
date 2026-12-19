@@ -727,6 +727,12 @@ export function projectionFileCandidates(sid) {
   return [`session-${base}.json`, `${base}.json`];
 }
 
+/** 会话投影里 subagent.val.identity 非空 → 这是子代理会话（2026-12-20；普通会话 val={}） */
+export function isSubagentProjection(projection) {
+  const identity = projection?.record?.rows?.subagent?.val?.identity;
+  return !!(identity && (identity.mode || identity.label));
+}
+
 export function compactionStats(projection) {
   const rows = projection?.record?.rows ?? {};
   const timeline = rows.contextTimeline?.val ?? {};
@@ -744,6 +750,7 @@ export function compactionStats(projection) {
     pressureTokens: used,
     contextWindow: window,
     percent: used !== null && window ? Math.round((used / window) * 100) : null,
+    subagent: isSubagentProjection(projection),
   };
 }
 

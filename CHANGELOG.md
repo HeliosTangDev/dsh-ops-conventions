@@ -1,5 +1,10 @@
 ## 未发布（2026-12-19）
 
+### 新增：子会话跳过面向用户的回复门（2026-12-20）
+- 识别：会话投影里 `record.rows.subagent.val.identity` 非空即子会话（普通会话 `val={}`）；`compactionStats()` 增加 `subagent` 标记（`isSubagentProjection`）。
+- 行为：子会话跳过 replyChecks / replyTimeCheck / todoReplyGate（这些面向用户）；INDEX/todo/PLAN/裸写等安全门照旧。
+- 测试：`test/guard.test.mjs` 新增 2 例（含普通会话对照组），先 RED 后 GREEN；全套 18 个测试文件 PASS。
+
 ### 修复：回复核对解除后同一旧回复被重扫重拦
 - 现象：上一条回复判定缺待办段后，门禁「自动解除」了它，但每个 step 重扫同一条旧回复又把它重新武装，写操作隔一次被拦一次（2026-12-19 本会话 `deny-reply-check` 49 次）。
 - 根因：非时间类违规 `sig` 恒为空，`alreadyBlocked` 永远 false，解除后重扫再次记违规。

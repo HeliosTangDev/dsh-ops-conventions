@@ -278,6 +278,70 @@ test("回复核对门：同一条旧回复解除后不再被重扫重新拦（20
   assert.equal(third.kind, "allow", "同一条旧回复解除后不得重扫重拦");
 });
 
+test("子会话：projcache subagent.identity 的会话跳过面向用户的回复核对（2026-12-20）", async () => {
+  const replyChecks = [
+    { id: "status-needs-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" },
+  ];
+  const dir = mkdtempSync(join(tmpdir(), "opsconv-sub-"));
+  const cacheDir = join(dir, "sessions");
+  mkdirSync(cacheDir, { recursive: true });
+  const sid = "subchild-1";
+  writeFileSync(
+    join(cacheDir, `session-${sid}.json`),
+    JSON.stringify({ record: { rows: { subagent: { val: { identity: { mode: "continuable", label: "child 1" } } } } } }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({ replyChecks, replyCheckBlock: true, sessionCacheDir: cacheDir });
+  const s = session(sid);
+  await enterTurn(handlers, s, "你好");
+  markRead(handlers, s, indexPath);
+  const bad = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17" }] };
+  const r = await enterTurn(handlers, s, "继续", [bad]);
+  assert.ok(!JSON.stringify(r.messages).includes("回复核对"), "子会话不该收到面向用户的回复核对");
+  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "子会话不该被回复核对拦");
+});
+
+test("子会话：跳过待办段核对门（2026-12-20）", async () => {
+  const todoReplyFile = join(tmpdir(), `opsconv-todo-reply-sub-${process.pid}.json`);
+  writeFileSync(
+    todoReplyFile,
+    JSON.stringify({ ts: new Date().toISOString(), reported: [{ id: "verify-x", status: "ASK" }] }),
+    "utf8",
+  );
+  const dir = mkdtempSync(join(tmpdir(), "opsconv-sub-todo-"));
+  const cacheDir = join(dir, "sessions");
+  mkdirSync(cacheDir, { recursive: true });
+  const sid = "subchild-2";
+  writeFileSync(
+    join(cacheDir, `session-${sid}.json`),
+    JSON.stringify({ record: { rows: { subagent: { val: { identity: { mode: "continuable", label: "child 2" } } } } } }),
+    "utf8",
+  );
+  const { handlers, indexPath } = await loadPlugin({
+    todoReplyGate: true,
+    todoReplyFile,
+    todoReplyMaxAgeMs: 30 * 60 * 1000,
+    sessionCacheDir: cacheDir,
+  });
+  const s = session(sid);
+  await enterTurn(handlers, s, "你好");
+  markRead(handlers, s, indexPath);
+  captureAssistant(handlers, s, "上轮回复");
+  endTurn(handlers, s);
+  await enterTurn(handlers, s, "继续");
+  captureAssistant(handlers, s, "本轮回复");
+  assert.equal((await tryTool(handlers, s, "write")).kind, "allow", "子会话不查待办段");
+  // 对照组：普通会话同样序列应被拦，证明这条用例不是空过
+  const c = session("normal-child");
+  await enterTurn(handlers, c, "你好");
+  markRead(handlers, c, indexPath);
+  captureAssistant(handlers, c, "上轮回复");
+  endTurn(handlers, c);
+  await enterTurn(handlers, c, "继续");
+  captureAssistant(handlers, c, "本轮回复");
+  assert.equal((await tryTool(handlers, c, "write")).kind, "deny", "普通会话仍要查待办段");
+});
+
 // ---- 2026-12-16：新会话不得借用上一个会话的回复 ----
 function captureAssistant(handlers, sess, text) {
   handlers.get("session/event")(sess, {

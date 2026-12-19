@@ -885,7 +885,11 @@ export function apply(ctx, config = {}) {
           // (a final chunk starting after "## 待办" made reply-sections-no-todo fire falsely).
           const txt = pickReviewText({ prevTurn, prev: prev ? extractText(prev) : "", cached: cachedText });
           log(`version scan: dec=${decMsgs.length} in=${inMsgs.length} asst=${asstCount} sid=${sid} prevTurn=${prevTurn.length} cached=${cachedText.length} textLen=${txt ? txt.length : -1}`);
-          if (txt && !intermediate) {
+          // 2026-12-20：子会话（projcache subagent.identity）的回复是给父代理的，不是给用户的；
+          // 跳过面向用户的回复门（replyChecks / @HH:mm 时效）。安全门（INDEX/todo/PLAN/裸写）照旧。
+          const subagentSession = !!(stats && stats.subagent);
+          if (subagentSession) log(`reply scan skipped: subagent session=${sid}`);
+          if (txt && !intermediate && !subagentSession) {
             const installed = new Set();
             try {
               for (const prof of installedProfileDirs) {
@@ -1073,7 +1077,10 @@ export function apply(ctx, config = {}) {
         if (todoReplyGate && todoReplyFile) {
           try {
             const sidR = sess ? (sess.id ?? "default") : "default";
-            if (lastReplyIntermediate.get(sidR)) {
+            if (readCompactionStats(sidR)?.subagent) {
+              // 2026-12-20：子会话的回复给父代理、不是给用户的，不查面向用户的待办段。
+              log(`todo-reply gate skipped: subagent session=${sidR}`);
+            } else if (lastReplyIntermediate.get(sidR)) {
               // 2026-12-16: 中间工具步不查（进度句不必带 ## 待办；只查回合最终回复）。
               log(`todo-reply gate skipped: intermediate session=${sidR}`);
             } else {
