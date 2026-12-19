@@ -12,6 +12,7 @@
 - **可选待办门**：配置 `todoFile` 后，还要求先跑一次 `todoCheckCmd` 校验器（防止报过时待办）。
 - **可选维护报告摘要**：配置 `maintReport` 后，报告里有 Issues 就注入一条摘要。
 - **可选结构门**：配置 `structGates` 后，写某个区域前必须先跑该区域的结构检查器。
+- **可选预规划门**：配置 `planGate` 后，本会话改满 4 个文件/3 个目录或写入命中 `planGatePaths` 时，要求工作区 `_tasks\PLAN.md` 有七段；`ops_write` 与 shell 写计入累计。
 - **注入日志**：每次注入/拦截都写日志，生效与否可核对。
 
 ## 安装
@@ -54,6 +55,10 @@ node install.mjs /path/to/profile --uninstall     # 卸载
     # bellExtraFile: "D:\\my-conventions\\BELL.txt"  # 或指向文件（每次注入现读，改文件不用重启）
     # enforce: false                          # 只提醒、不拦截
     # blockedTools: ["write","edit","multi_edit","apply_patch","notebook_edit","pwsh","bash"]
+    # planGate: true                          # 写满阈值或命中 planGatePaths 时，要求七段 _tasks\PLAN.md
+    # planGateAfterFiles: 4
+    # planGateAfterDirs: 3
+    # planGatePaths: ["src/.*\\.js"]          # 路径正则（正斜杠归一）；命中即要求 PLAN
     # todoFile: "D:\\my-work\\tasks\\OPEN.md"
     # todoCheckCmd: "powershell -NoProfile -ExecutionPolicy Bypass -File D:\\tools\\todo_check.ps1"
     # maintReport: "D:\\my-work\\tasks\\MAINT-LATEST.md"

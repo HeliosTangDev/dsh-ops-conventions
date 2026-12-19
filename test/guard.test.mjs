@@ -470,3 +470,114 @@ test("待办段核对：生产里中间步的空 messages 视为中间步（2026
   const res = await tryTool(handlers, s, "write");
   assert.equal(res.kind, "allow", "中间步的空 messages 不该被待办段核对拦");
 });
+
+// ---- 预规划门：七段 + planGatePaths + 计数（2026-12-19） ----
+
+test("预规划门：PLAN 必须七段（六段不放行）", async () => {
+  const { handlers, indexPath, dir } = await loadPlugin({ planGate: true });
+  const ws = join(dir, "ws-plan6");
+  mkdirSync(join(ws, "_tasks"), { recursive: true });
+  writeFileSync(join(ws, "_tasks", "PLAN.md"), planText(6), "utf8");
+  const s = planSession("s-plan6", ws);
+  markRead(handlers, s, indexPath);
+  for (let i = 0; i < 4; i++) recordWrite(handlers, s, "write", { file_path: join(ws, `f${i}.txt`) });
+  const res = await tryTool(handlers, s, "write", { file_path: join(ws, "f9.txt") });
+  assert.equal(res.kind, "deny");
+  assert.ok(res.reason.includes("七段"), res.reason);
+});
+
+test("预规划门：七段 PLAN 放行", async () => {
+  const { handlers, indexPath, dir } = await loadPlugin({ planGate: true });
+  const ws = join(dir, "ws-plan7");
+  mkdirSync(join(ws, "_tasks"), { recursive: true });
+  writeFileSync(join(ws, "_tasks", "PLAN.md"), planText(7), "utf8");
+  const s = planSession("s-plan7", ws);
+  markRead(handlers, s, indexPath);
+  for (let i = 0; i < 4; i++) recordWrite(handlers, s, "write", { file_path: join(ws, `f${i}.txt`) });
+  const res = await tryTool(handlers, s, "write", { file_path: join(ws, "f9.txt") });
+  assert.equal(res.kind, "allow", res.reason);
+});
+
+test("预规划门：命中 planGatePaths 时未到阈值也要 PLAN", async () => {
+  const { handlers, indexPath, dir } = await loadPlugin({
+    planGate: true,
+    planGatePaths: ["dsh-ops-conventions/.*\\.mjs"],
+  });
+  const ws = join(dir, "ws-paths");
+  mkdirSync(join(ws, "_tasks"), { recursive: true });
+  const s = planSession("s-plan-paths", ws);
+  markRead(handlers, s, indexPath);
+  const writeRes = await tryTool(handlers, s, "write", { file_path: join(ws, "dsh-ops-conventions", "index.mjs") });
+  assert.equal(writeRes.kind, "deny");
+  assert.ok(writeRes.reason.includes("预规划"), writeRes.reason);
+  const opsRes = await tryTool(handlers, s, "ops_write", { path: join(ws, "dsh-ops-conventions", "rule.mjs") });
+  assert.equal(opsRes.kind, "deny");
+  const shellRes = await tryTool(handlers, s, "pwsh", {
+    command: `Set-Content -Path "${join(ws, "dsh-ops-conventions", "narrow.mjs")}" -Value x`,
+  });
+  assert.equal(shellRes.kind, "deny");
+});
+
+test("预规划门：ops_write 与 shell 写计入写入累计", async () => {
+  const { handlers, indexPath, dir } = await loadPlugin({ planGate: true });
+  const ws = join(dir, "ws-count");
+  mkdirSync(join(ws, "_tasks"), { recursive: true });
+  const sOps = planSession("s-plan-opswrite", ws);
+  markRead(handlers, sOps, indexPath);
+  for (let i = 0; i < 4; i++) recordWrite(handlers, sOps, "ops_write", { path: join(ws, `o${i}.txt`) });
+  const resOps = await tryTool(handlers, sOps, "write", { file_path: join(ws, "after-opswrite.txt") });
+  assert.equal(resOps.kind, "deny");
+  assert.ok(resOps.reason.includes("预规划"), resOps.reason);
+
+  const sShell = planSession("s-plan-shell", ws);
+  markRead(handlers, sShell, indexPath);
+  for (let i = 0; i < 4; i++) {
+    recordWrite(handlers, sShell, "pwsh", {
+      command: `Set-Content -Path "${join(ws, `s${i}.txt`)}" -Value x`,
+    });
+  }
+  const resShell = await tryTool(handlers, sShell, "write", { file_path: join(ws, "after-shell.txt") });
+  assert.equal(resShell.kind, "deny");
+  assert.ok(resShell.reason.includes("预规划"), resShell.reason);
+});
+
+test("预规划门：只读命令不触发 planGatePaths；shell 写 PLAN.md 本身放行", async () => {
+  const { handlers, indexPath, dir } = await loadPlugin({
+    planGate: true,
+    planGatePaths: ["dsh-ops-conventions/.*\\.mjs"],
+  });
+  const ws = join(dir, "ws-paths-readonly");
+  mkdirSync(join(ws, "_tasks"), { recursive: true });
+  const s = planSession("s-plan-paths-ro", ws);
+  markRead(handlers, s, indexPath);
+  const readRes = await tryTool(handlers, s, "pwsh", {
+    command: `Get-Content "${join(ws, "dsh-ops-conventions", "index.mjs")}"`,
+  });
+  assert.equal(readRes.kind, "allow", readRes.reason);
+
+  const s2 = planSession("s-plan-shell-plan", ws);
+  markRead(handlers, s2, indexPath);
+  for (let i = 0; i < 4; i++) {
+    recordWrite(handlers, s2, "pwsh", {
+      command: `Set-Content -Path "${join(ws, `p${i}.txt`)}" -Value x`,
+    });
+  }
+  const planRes = await tryTool(handlers, s2, "pwsh", {
+    command: `Set-Content -Path "${join(ws, "_tasks", "PLAN.md")}" -Value x`,
+  });
+  assert.equal(planRes.kind, "allow", planRes.reason);
+});
+
+function planText(n) {
+  let out = "";
+  for (let i = 1; i <= n; i++) out += `## ${i}. s${i}\n`;
+  return out;
+}
+
+function planSession(id, workspace) {
+  return { id, cwd: workspace };
+}
+
+function recordWrite(handlers, sess, name, args) {
+  handlers.get("tools/result")({ name, arguments: args, agent: { session: sess } }, { isError: false });
+}

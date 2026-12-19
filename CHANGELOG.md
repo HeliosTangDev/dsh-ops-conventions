@@ -1,3 +1,11 @@
+## 未发布（2026-12-19）
+
+### 预规划门补强：七段、路径触发、受控写/shell 写计入
+- 起因：`planGate` 只查 6 段且只在 4 文件/3 目录时触发；改插件/脚本行为（规则里的触发项）或 shell/`ops_write` 写不会计数；同时 `tools_check` 的 TASKDIR 把工作区 `_tasks\PLAN.md` 判 FAIL，按规则写 PLAN 又被结构检查打红。
+- 改法：`index.mjs` 的 `planSectionsOk` 要求 7 段（含反前提检查）；新增配置 `planGatePaths`（正则）命中写入目标即要求 PLAN，覆盖文件编辑、`ops_write` 与写命令；`ops_write` 计入文件/目录累计，shell 写按次数计入；`env-before.ps1`/`taskrun.ps1` 的段数口径同步为 7。
+- 测试：`test/guard.test.mjs` +5（先 RED 后 GREEN），guard 25/25；`tools_check.py` 的 TASKDIR 允许工作区 `_tasks` 只放 `PLAN.md`（新用例 `test_tools_check_taskdir.py` 5 个，先 RED 后 GREEN）。
+- 未发版：版本号保持 0.15.2，改动计入未发布段；生效需关开插件一次（本人），推送由本人执行。
+
 ## 未发布（2026-12-17）
 
 ### 修复：待办段核对不再逼着中间消息重复待办段

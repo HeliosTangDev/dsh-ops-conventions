@@ -443,6 +443,60 @@ export function planFileFor(configured, workspace) {
   return ws.replace(/[\\/]+$/, "") + sep + "_tasks" + sep + "PLAN.md";
 }
 
+// ---- 预规划门的路径触发（2026-12-19）----
+// 改插件/脚本行为时，即使还没到 4 文件/3 目录，也先要七段 PLAN。路径与正则由配置提供。
+const PLAN_FILE_TOOLS = /^(write|edit|multi_edit|apply_patch|notebook_edit|ops_write)$/i;
+const PLAN_PATH_KEYS = new Set(["path", "file_path", "filePath", "notebook_path", "target_file", "paths"]);
+
+/** 编译配置里的 planGatePaths（非法正则跳过）。 */
+export function buildPlanGatePaths(config = {}) {
+  const list = Array.isArray(config?.planGatePaths) ? config.planGatePaths : [];
+  const out = [];
+  for (const src of list) {
+    try {
+      out.push(new RegExp(String(src), "i"));
+    } catch {
+      /* 非法正则跳过 */
+    }
+  }
+  return out;
+}
+
+/** 这次写类调用是否命中预规划路径；返回命中的正则源码，没命中返回空串。 */
+export function planPathHit(name, args, patterns = []) {
+  if (!Array.isArray(patterns) || patterns.length === 0) return "";
+  const tn = String(name ?? "").trim().toLowerCase();
+  const candidates = [];
+  if (PLAN_FILE_TOOLS.test(tn)) {
+    for (const [k, v] of Object.entries(args && typeof args === "object" ? args : {})) {
+      if (!PLAN_PATH_KEYS.has(k)) continue;
+      for (const raw of collectStrings(v)) candidates.push(String(raw));
+    }
+  } else if (SHELL_TOOL.test(tn)) {
+    if (!isShellWrite(tn, args)) return "";
+    // 写命令里的路径常在引号内，不能按结构门那样剥引号。
+    for (const raw of collectStrings(args)) candidates.push(String(raw));
+  } else {
+    return "";
+  }
+  for (const raw of candidates) {
+    const s = String(raw).replace(/\\/g, "/");
+    for (const p of patterns) if (p.test(s)) return p.source;
+  }
+  return "";
+}
+
+/** shell 命令是否在写 PLAN 本身（阈值门不能把“写计划”也拦了）。 */
+export function commandWritesPlan(name, args, planFile) {
+  if (!planFile || !SHELL_TOOL.test(String(name ?? "").trim().toLowerCase())) return false;
+  if (!isShellWrite(name, args)) return false;
+  const target = String(planFile).replace(/\\/g, "/").toLowerCase();
+  for (const raw of collectStrings(args)) {
+    if (String(raw).replace(/\\/g, "/").toLowerCase().includes(target)) return true;
+  }
+  return false;
+}
+
 /** 剥掉引号/here-string 内的文本：那是“数据”，不是要执行的命令（结构门匹配用，2026-11-22） */
 export function stripQuotedText(s) {
   return String(s ?? "")

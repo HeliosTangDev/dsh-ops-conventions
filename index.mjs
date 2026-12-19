@@ -32,6 +32,9 @@ import {
   normalizeWriteWhitelist,
   isWritePathAllowed,
   planFileFor,
+  buildPlanGatePaths,
+  planPathHit,
+  commandWritesPlan,
   prepareWriteContent,
   preserveWriteEol,
   normalizeDenyWritePaths,
@@ -222,10 +225,13 @@ export function apply(ctx, config = {}) {
   const planGateAfterDirs = Number(config.planGateAfterDirs) > 0 ? Number(config.planGateAfterDirs) : 3;
   const planFileCfg = typeof config.planFile === "string" ? config.planFile : "";
   const FILE_EDIT_TOOLS = new Set(["write", "edit", "multi_edit", "apply_patch", "notebook_edit"]);
+  const planGatePaths = planGate ? buildPlanGatePaths(config) : [];
   const PLAN_FILES = Symbol.for("dsh.opsConventions.planFiles");
   const PLAN_DIRS = Symbol.for("dsh.opsConventions.planDirs");
+  const PLAN_SHELL = Symbol.for("dsh.opsConventions.planShellWrites");
   const globalPlanFiles = new Set();
   const globalPlanDirs = new Set();
+  let globalPlanShellWrites = 0;
   const normPath = (p) => String(p).replace(/\//g, "\\").toLowerCase();
   // 2026-11-22: resolve the caller workspace locally - index.mjs gets copied to a temp
   // directory by the tests, so importing ./narrow.mjs here would fail to resolve.
@@ -260,7 +266,7 @@ export function apply(ctx, config = {}) {
   const planSectionsOk = (target = planFileCfg) => {
     try {
       const txt = readFileSync(target, "utf8");
-      return (txt.match(/^##\s*[1-6]\./gm) || []).length >= 6;
+      return (txt.match(/^##\s*[1-7]\./gm) || []).length >= 7;
     } catch {
       return false;
     }
@@ -1151,21 +1157,33 @@ export function apply(ctx, config = {}) {
             };
           }
         }
-        // 大任务预规划门（2026-11-04）：累计写入不同文件/目录到阈值后，没有六段 PLAN.md 就拒绝后续写
+        // 大任务预规划门（2026-11-04 / 2026-12-19）：写满阈值或命中 planGatePaths 时，没有七段 PLAN.md 就拒绝
         const planFile = planFileFor(planFileCfg, workspaceOf(exec));
-        if (planGate && planFile && FILE_EDIT_TOOLS.has(exec.name)) {
-          const target = writeTarget(exec);
-          if (!isPlanTarget(target, planFile) && !planSectionsOk(planFile)) {
+        if (planGate && planFile) {
+          const planTarget = isPlanTarget(writeTarget(exec), planFile) ||
+            commandWritesPlan(exec.name, exec.arguments, planFile);
+          const countedCall =
+            FILE_EDIT_TOOLS.has(exec.name) || exec.name === "ops_write" || isShellWrite(exec.name, exec.arguments);
+          if (!planTarget && countedCall && !planSectionsOk(planFile)) {
             const files = sess ? (sess[PLAN_FILES] || new Set()) : globalPlanFiles;
             const dirs = sess ? (sess[PLAN_DIRS] || new Set()) : globalPlanDirs;
-            if (files.size >= planGateAfterFiles || dirs.size >= planGateAfterDirs) {
-              log(`guard deny-plan session=${sess ? (sess.id ?? "default") : "none"} files=${files.size} dirs=${dirs.size} tool=${exec.name}`);
-          appendSignal("deny", sess ? (sess.id ?? "default") : "default", exec.name, "gate=plan");
+            const shellWrites = sess ? (sess[PLAN_SHELL] || 0) : globalPlanShellWrites;
+            const pathHit = planGatePaths.length ? planPathHit(exec.name, exec.arguments, planGatePaths) : "";
+            const overThreshold =
+              files.size >= planGateAfterFiles ||
+              dirs.size >= planGateAfterDirs ||
+              shellWrites >= planGateAfterFiles;
+            if (pathHit || overThreshold) {
+              const why = pathHit
+                ? `本次写入命中需要预规划的路径（${pathHit}）`
+                : `本会话已改 ${files.size} 个文件 / ${dirs.size} 个目录 / ${shellWrites} 次 shell 写，超过阈值（${planGateAfterFiles} 文件 / ${planGateAfterDirs} 目录）`;
+              log(`guard deny-plan session=${sess ? (sess.id ?? "default") : "none"} files=${files.size} dirs=${dirs.size} shell=${shellWrites} tool=${exec.name}`);
+              appendSignal("deny", sess ? (sess.id ?? "default") : "default", exec.name, "gate=plan");
               return {
                 kind: "deny",
                 reason:
-                  `「操作约定｜大任务预规划」本会话已改 ${files.size} 个文件 / ${dirs.size} 个目录，超过阈值（${planGateAfterFiles} 文件 / ${planGateAfterDirs} 目录）。` +
-                  `先写 ${planFile}（六段：目标/边界/步骤/风险/验收/回滚；模板 ops-skills\\PLAN-TEMPLATE.md），再继续；写 PLAN.md 本身不受拦。`,
+                  `「操作约定｜大任务预规划」${why}。` +
+                  `先写 ${planFile}（七段：目标/边界/步骤/风险/验收/回滚/反前提检查；模板 ops-skills\\PLAN-TEMPLATE.md），再继续；写 PLAN.md 本身不受拦。`,
               };
             }
           }
@@ -1211,15 +1229,20 @@ export function apply(ctx, config = {}) {
         return;
       }
       const sess = exec?.agent?.session;
-      // 大任务预规划：累计成功写入的不同文件/目录（PLAN.md 本身不计）
+      // 大任务预规划：累计成功写入的不同文件/目录（PLAN.md 本身不计）；
+      // 2026-12-19：ops_write 计入文件/目录；shell 写按次数计入（无法可靠解析目标文件）。
       const planFile = planFileFor(planFileCfg, workspaceOf(exec));
-      if (planGate && planFile && FILE_EDIT_TOOLS.has(exec?.name)) {
+      if (planGate && planFile) {
         const t = writeTarget(exec);
-        if (t && !isPlanTarget(t, planFile)) {
+        const fileWrite = FILE_EDIT_TOOLS.has(exec?.name) || exec?.name === "ops_write";
+        if (fileWrite && t && !isPlanTarget(t, planFile)) {
           const files = sess ? (sess[PLAN_FILES] || (sess[PLAN_FILES] = new Set())) : globalPlanFiles;
           const dirs = sess ? (sess[PLAN_DIRS] || (sess[PLAN_DIRS] = new Set())) : globalPlanDirs;
           files.add(normPath(t));
           dirs.add(normPath(dirname(t)));
+        } else if (isShellWrite(exec?.name, exec?.arguments) && !commandWritesPlan(exec?.name, exec?.arguments, planFile)) {
+          if (sess) sess[PLAN_SHELL] = (sess[PLAN_SHELL] || 0) + 1;
+          else globalPlanShellWrites += 1;
         }
       }
       if (!sess) {
