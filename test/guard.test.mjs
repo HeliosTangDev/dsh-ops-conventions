@@ -258,6 +258,26 @@ test("回复核对门：同一违规只硬拦一次，同轮第二次放行（�
   assert.equal(second.kind, "allow", "同轮第二次应降级放行");
 });
 
+test("回复核对门：同一条旧回复解除后不再被重扫重新拦（2026-12-19）", async () => {
+  const replyChecks = [
+    { id: "status-needs-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" },
+  ];
+  const { handlers, indexPath } = await loadPlugin({ replyChecks, replyCheckBlock: true });
+  const bad = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17" }] };
+  const s = session("s-reply-rescan");
+  await enterTurn(handlers, s, "你好");
+  markRead(handlers, s, indexPath);
+  await enterTurn(handlers, s, "继续", [bad]);
+  const first = await tryTool(handlers, s, "write");
+  assert.equal(first.kind, "deny", "第一次应硬拦");
+  const second = await tryTool(handlers, s, "write");
+  assert.equal(second.kind, "allow", "同轮第二次应降级放行");
+  // 现实中每个 step 都会重扫上一条回复：同一条旧回复解除后不得再被重新武装
+  await enterTurn(handlers, s, "继续", [bad]);
+  const third = await tryTool(handlers, s, "write");
+  assert.equal(third.kind, "allow", "同一条旧回复解除后不得重扫重拦");
+});
+
 // ---- 2026-12-16：新会话不得借用上一个会话的回复 ----
 function captureAssistant(handlers, sess, text) {
   handlers.get("session/event")(sess, {

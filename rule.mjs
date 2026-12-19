@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, openSync, readSync, closeSync, statSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, openSync, readSync, closeSync, statSync, readdirSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -7,6 +7,22 @@ import { fileURLToPath } from "node:url";
 /** 读 JSON 并容忍 UTF-8 BOM（PowerShell 5.1 的 Set-Content -Encoding utf8 会写 BOM，JSON.parse 不容它）。 */
 export function readJsonFile(file) {
   return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+}
+
+/**
+ * 大日志轮转（2026-12-19）：文件超过 maxBytes 时就地只保留最近 keepLines 行。
+ * 不做多文件滚动；保留尾部是为了 BELLVER 仍能读到最后的 `inject vN` / `plugin loaded`。
+ * @returns {boolean} 是否发生了轮转
+ */
+export function trimLogIfBig(file, maxBytes = 10 * 1024 * 1024, keepLines = 2000) {
+  try {
+    if (!existsSync(file) || statSync(file).size <= maxBytes) return false;
+    const keep = readFileSync(file, "utf8").split("\n").filter(Boolean).slice(-keepLines);
+    writeFileSync(file, keep.join("\n") + "\n", "utf8");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---- 路径解析（可配置；发行版无硬编码路径） ----

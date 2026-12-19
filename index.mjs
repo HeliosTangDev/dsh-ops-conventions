@@ -63,6 +63,7 @@ import {
   staleClaimVersions,
   checkReply,
   checkReplyTime,
+  trimLogIfBig,
   bellIntegrity,
   resolveLogFile,
   resolveSkillsDir,
@@ -429,6 +430,8 @@ export function apply(ctx, config = {}) {
     try {
       mkdirSync(dirname(logFile), { recursive: true });
       appendFileSync(logFile, `${new Date().toISOString()}  ${line}\n`, "utf8");
+      // 2026-12-19：日志超 10MB 就自动裁到最近 2000 行（以前只报警不轮转，要手动处理）
+      trimLogIfBig(logFile);
     } catch {
       /* 日志失败不影响主流程 */
     }
@@ -928,9 +931,13 @@ export function apply(ctx, config = {}) {
               // 2026-12-16: 「上一条回复的时间已过期」这类违规会被每个 step 重扫；同一条旧回复
               // 只硬拦一次（签名 = 规则 id + 命中的时间文本），避免后续每个步骤/回合首个写都被拦。
               const timeOnly = timeHits.length > 0 && hits.length === timeHits.length;
+              // 2026-12-19：不只是时间类违规——任何违规都带「规则 id + 回复文本哈希」签名；
+              // 同一条旧回复被每个 step 重扫时，被拦过一次后不再重新武装（以前非时间类 sig 为空，
+              // 解除后又重扫重拦，写操作隔一次被拦一次）。
+              const replySig = `${key}|${createHash("sha256").update(txt).digest("hex").slice(0, 16)}`;
               const sig = timeOnly
                 ? timeHits.map((h) => `${h.id}:${h.match || ""}`).sort().join("&")
-                : "";
+                : replySig;
               const blocked = sess
                 ? sess[REPLY_TIME_BLOCKED] || (sess[REPLY_TIME_BLOCKED] = new Set())
                 : replyTimeBlockedGlobal;

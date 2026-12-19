@@ -1,7 +1,7 @@
 // 纯逻辑测试（通用版）：node test/rule.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,6 +53,7 @@ import {
   rawWritePathsFrom,
   denyWriteHit,
   rawWriteHit,
+  trimLogIfBig,
   sameSessionId,
 } from "../rule.mjs";
 
@@ -179,6 +180,20 @@ test("shell 写识别：无害输出重定向（2>&1 / > $null / 2>nul）不算�
   // 真写文件的重定向仍然是写
   assert.equal(isShellWrite("pwsh", { command: "echo hi > out.txt" }), true);
   assert.equal(isShellWrite("pwsh", { command: "echo hi 2> err.txt" }), true);
+});
+
+test("大日志轮转：超过上限只保留最近 N 行（2026-12-19）", () => {
+  const f = join(tmpdir(), `opsconv-log-${process.pid}-${Date.now()}.log`);
+  writeFileSync(f, Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n") + "\n", "utf8");
+  assert.equal(trimLogIfBig(f, 100, 10), true);
+  const lines = readFileSync(f, "utf8").trim().split("\n");
+  assert.equal(lines.length, 10);
+  assert.equal(lines[0], "line 40");
+  assert.equal(lines[9], "line 49");
+  writeFileSync(f, "small\n", "utf8");
+  assert.equal(trimLogIfBig(f, 100, 10), false);
+  assert.equal(readFileSync(f, "utf8"), "small\n");
+  rmSync(f, { force: true });
 });
 
 test("校验器白名单：单条放行；显示类管道放行；串联/危险管道/文件重定向拒绝", () => {

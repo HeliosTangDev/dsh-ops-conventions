@@ -1,5 +1,15 @@
 ## 未发布（2026-12-19）
 
+### 修复：回复核对解除后同一旧回复被重扫重拦
+- 现象：上一条回复判定缺待办段后，门禁「自动解除」了它，但每个 step 重扫同一条旧回复又把它重新武装，写操作隔一次被拦一次（2026-12-19 本会话 `deny-reply-check` 49 次）。
+- 根因：非时间类违规 `sig` 恒为空，`alreadyBlocked` 永远 false，解除后重扫再次记违规。
+- 改法：任何违规都按「规则 id + 回复文本哈希」记签名；被拦过一次后同一条回复不再重新武装。
+- 测试：`test/guard.test.mjs` 新增用例（先 RED 后 GREEN），全套 18 个测试文件 PASS。
+
+### 新增：插件日志超过 10MB 自动裁到最近 2000 行
+- 新增 `rule.mjs` 的 `trimLogIfBig(file, 10MB, 2000)`；`index.mjs` 的 `log()` 写完即检查。保留尾部以便 BELLVER 仍能读到最后的 `inject vN` / `plugin loaded`。
+- 测试：`test/rule.test.mjs` 新增用例（先 RED 后 GREEN）。
+
 ### 修复：无害输出重定向（2>&1 / > $null / 2>nul）不算 shell 写
 - 现象：只读命令带 `2>&1` 时被当写操作，命令里出现 writeWhitelist 路径（如 `habit_inbox.ps1 -Check`、`tools_check.py`）就撞「裸写禁区」被拒。
 - 根因：`isShellWrite` 的 `>>?\s*\S` 把 `2>&1` 也当文件重定向；检查器白名单里明明已剥掉这类重定向，两处口径不一致。
