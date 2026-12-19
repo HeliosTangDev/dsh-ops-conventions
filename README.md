@@ -51,6 +51,7 @@ node install.mjs /path/to/profile --link
 
 - 依赖写成 `link:<仓库路径>`，`node_modules` 是指向仓库的 Junction；改完代码后关开插件一次即可。
 - 之后再跑 `install.mjs` / `update-all.mjs` 会保留已有 `link:` 依赖，不会改回本地 tgz。
+- 宿主包（如 `@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-tools`）必须写在 `package.json` 的 `peerDependencies`；`link:` 模式下宿主只按这个声明提供宿主模块，漏写会让对应工具注册被跳过。
 - **对外发布/分发仍然使用不可变 tgz**（`file:`/Release）；`link:` 只用于本机开发。它把安装位置绑在源码目录上，所以仓库搬家时要用新路径重跑 `--link`（脚本会报“link 目标不存在”）。
 
 ## 配置

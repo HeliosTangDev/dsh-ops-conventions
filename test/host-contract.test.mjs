@@ -44,6 +44,15 @@ test("兼容现在：peer 区间仍接受当前宿主 0.2.2-rc.5 与 0.2 各分�
   }
 });
 
+test("link 模式前置：index.mjs 引用的 @deepseek-ai 宿主包都已声明为 peer", () => {
+  const used = [...new Set(
+    [...indexSrc.matchAll(/(?:from\s+|import\()\s*["'](@deepseek-ai\/[^"']+)["']/g)].map((m) => m[1]),
+  )];
+  const declared = new Set(Object.keys(pkg.peerDependencies ?? {}));
+  const missing = used.filter((name) => !declared.has(name));
+  assert.deepEqual(missing, [], `index.mjs 引用了未在 peerDependencies 声明的宿主包：${missing.join(", ")}`);
+});
+
 test("适配新版后：peer 区间接受 0.3.0 预发布与正式版，拒绝 0.4", () => {
   assert.equal(satisfies("0.3.0-rc.1", peerRange), true, `peer 区间还不接受 0.3.0-rc.1：${peerRange}`);
   assert.equal(satisfies("0.3.0-rc.2", peerRange), true, `peer 区间还不接受 0.3.0-rc.2：${peerRange}`);

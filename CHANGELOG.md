@@ -6,6 +6,12 @@
 - 验证：临时 profile `--link` → 无参数重装仍为 link → 卸载后仓库完好；desktop/web 依赖已切 link，`update-all` 后仍为 link 且 lock 已刷新；`tools_check` PLUGINVER/SYNC/BELLVER OK。
 - 说明：link 依赖把安装位置绑在源码目录上，仓库搬家需重跑 `--link`；插件页代码来源显示本地 link，不发版不产生新版本号。
 
+### 修复：link 模式下补齐 `@deepseek-ai/dsh-tools` 的 peer 声明
+- 现象：desktop 切 link 后日志 `status/write/narrow tool skipped: Cannot find package '@deepseek-ai/dsh-tools' imported from ...\index.mjs`，`ops_run`、`ops_write`、`ops_status` 全部未注册（本机 2026-12-19 15:31 起复现；之前 0.15.3 使用 profile 副本时正常）。
+- 根因：DSH 的 `dsh-app-boot` profile resolution 只对 `link:` 层中 `peerDependencies` 已声明的宿主包做拦截解析（`src/profile-resolution/resolver.ts` 的 `routeLinked` / `readPeerNames`）。`@deepseek-ai/dsh-llm` 已声明，所以正常；`@deepseek-ai/dsh-tools` 漏声明，动态 import 落到 Node 原生解析后失败。
+- 改法：`package.json` 的 `peerDependencies` 增加 `@deepseek-ai/dsh-tools`（范围与 `dsh-llm` 相同）；`test/host-contract.test.mjs` 新增静态契约：`index.mjs` 里 `from`/`import()` 的每个 `@deepseek-ai/*` 都必须在 peerDependencies 中声明。先 RED 后 GREEN。
+- 生效：link 模式下改包声明后需由本人重启/重载 `dsh-ops-conventions`；重载后应重新出现 `ops_run`、`ops_write`、`ops_status` 的注册日志。
+
 ## 0.15.3（2026-12-19）
 
 ### 预规划门补强：七段、路径触发、受控写/shell 写计入
