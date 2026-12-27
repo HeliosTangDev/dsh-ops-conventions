@@ -6,7 +6,7 @@ import { compareVersions, parseRange, parseVersion, satisfies } from "../peer-ra
 
 // 本仓当前真实声明（package.json peerDependencies 的原文，改那边这里同步）
 const RANGE =
-  ">=0.1.0-rc.6 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0";
+  ">=0.1.0-rc.6 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-rc.1 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0";
 
 test("版本比较：预发布小于同号正式版", () => {
   assert.equal(compareVersions("1.0.0-rc.1", "1.0.0"), -1);
@@ -21,18 +21,21 @@ test("版本比较：数字标识符小于字母标识符，前缀短的小", ()
   assert.equal(compareVersions("1.0.0-rc.2", "1.0.0-rc.10"), -1);
 });
 
-test("本机当前版本被当前区间接受", () => {
+test("旧分支仍被当前区间接受（0.1 / 0.2 / 0.3）", () => {
   assert.equal(satisfies("0.2.2-rc.5", RANGE), true);
+  assert.equal(satisfies("0.3.0-rc.5", RANGE), true);
   assert.equal(satisfies("0.1.5", RANGE), true);
   assert.equal(satisfies("0.2.0", RANGE), true);
 });
 
-test("放宽后：0.3.0 预发布与正式版被接受，0.4 不被接受", () => {
+test("适配 0.4 后：0.3 仍被接受，0.4.0 预发布与正式版被接受，0.5 不被接受", () => {
   assert.equal(satisfies("0.3.0-rc.1", RANGE), true);
   assert.equal(satisfies("0.3.0-rc.2", RANGE), true);
   assert.equal(satisfies("0.3.0", RANGE), true);
-  assert.equal(satisfies("0.4.0-rc.1", RANGE), false);
-  assert.equal(satisfies("0.4.0", RANGE), false);
+  assert.equal(satisfies("0.4.0-rc.1", RANGE), true);
+  assert.equal(satisfies("0.4.0", RANGE), true);
+  assert.equal(satisfies("0.5.0-rc.1", RANGE), false);
+  assert.equal(satisfies("0.5.0", RANGE), false);
 });
 
 test("更高 patch 的预发布默认也不在区间内（npm 规则，容易误以为放行）", () => {
@@ -40,6 +43,8 @@ test("更高 patch 的预发布默认也不在区间内（npm 规则，容易误
   // 下界写了 rc，不等于同线其它预发布也放行
   assert.equal(satisfies("0.3.1-rc.1", RANGE), false);
   assert.equal(satisfies("0.3.1", RANGE), true);
+  assert.equal(satisfies("0.4.1-rc.1", RANGE), false);
+  assert.equal(satisfies("0.4.1", RANGE), true);
 });
 
 test("不支持的区间语法直接抛错，不静默当成等号", () => {

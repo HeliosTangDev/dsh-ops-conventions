@@ -1,4 +1,11 @@
-## 未发布（2026-12-19）
+## 0.16.0（2026-12-27）
+
+### 适配：宿主声明放宽到 DSH 0.4.0-rc.1
+- 目标：上游最新 0.4.0-rc.1（2026-12-26 发布）；本机仍是 0.3.0-rc.5。
+- 源码层：`dsh_source_check.js --target 0.4.0-rc.1` 对 `dsh-ops-conventions@0.15.3` 判 OK（symbols=1 slots=1）→ 运行时代码不改。
+- 改法：`package.json` 两条 peer 区间（`@deepseek-ai/dsh-tools` / `@deepseek-ai/dsh-llm`）各追加 `|| >=0.4.0-rc.1 <0.5.0-0`，保留 0.1/0.2/0.3 分支。
+- 测试：`test/host-contract.test.mjs` 目标改 0.4.0-rc.1（读 `docs/COMPAT-0.4.md`）；新增 0.3 兼容保留与 0.4 接受/0.5 拒绝用例，先红后绿；`test/peer-range.test.mjs` 常量同步。
+- 未实测：0.4.0-rc.1 宿主上的实际加载（本机未装 0.4）；详见 `docs/COMPAT-0.4.md`。
 
 ### 新增：子会话跳过面向用户的回复门（2026-12-20）
 - 识别：会话投影里 `record.rows.subagent.val.identity` 非空即子会话（普通会话 `val={}`）；`compactionStats()` 增加 `subagent` 标记（`isSubagentProjection`）。
