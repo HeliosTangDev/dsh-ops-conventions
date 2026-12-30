@@ -132,6 +132,66 @@ node install.mjs /path/to/profile --link
 
 上面表示：`opsRun`/`opsWrite` 整组关掉，另外单独关掉 `planGate`。组名与单项开关同级、都写在 `features` 里，不嵌套。
 
+### 组件开关（2026-12-30）
+
+包的 `cordis.patch.yml` 现在插入 5 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
+在 DSH 插件页各有一条独立记录和「运行中」开关（关掉某行 = 该组件的钩子/工具完全不注册）。
+
+| 组件 id | 行 name（包子路径） | 负责 | 关键配置 |
+|---|---|---|---|
+| `dsh-ops-conventions-bell` | `dsh-ops-conventions/bell` | 门铃注入 + 模型交互策略注入 | `features.bell`、`bellExtra`、`bellExtraFile`、`skillsDir` |
+| `dsh-ops-conventions-write-gates` | `dsh-ops-conventions/write-gates` | 写入门禁链：INDEX 已读、待办校验器、结构门、预规划门、裸写禁区、裸调用拦截、`replyCheckBlock`、`todoReplyGate`；以及 `tools/result` 的已读/写入计数 | `enforce`、`blockedTools`、`todoFile`、`structGates`、`planGate`、`denyRawWritePaths`、`denyBareCommands`、`replyCheckBlock`、`todoReplyGate` |
+| `dsh-ops-conventions-reply-gates` | `dsh-ops-conventions/reply-gates` | 下一轮扫描上一条回复：`replyChecks`、`replyTimeCheck`；记录违规供写入门禁使用 | `replyChecks`、`replyTimeCheck`、`replyWarnFile` |
+| `dsh-ops-conventions-exec-tools` | `dsh-ops-conventions/exec-tools` | 注册 `ops_run` / `ops_write` / `ops_status` 三个工具，以及 `ops_run` 的调用方工作区/会话授权 | `narrowTool`、`narrowConfigFile`、`writeTool`、`writeWhitelist`、`statusTool` |
+| `dsh-ops-conventions-observability` | `dsh-ops-conventions/observability` | 现场状态行、维护摘要、事件信号、压缩提示/阈值预警、版本引用核对、习惯收件箱采集与常驻检查刷新 | `status`、`maintReport`、`signalsFile`、`versionWarning`、`compactWarnPct` |
+
+**共享核心**：配置解析/合并、规则函数、`gate-marks` 落盘、会话级标记（`Symbol.for`）、日志/信号写入都在
+`index.mjs` 里；5 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
+（已注入版本、上一条回复缓存、已读标记、执行计数等）。旧的根入口 `index.mjs`（`apply = 一次全装`）保留给
+手工直接挂根入口的场景和既有测试，但 **bundle patch 不再插入它**（否则会重复注册）。
+
+**配置按行给**：每个组件只读自己那一行的 `config`（先读 `configFile` 指向的 JSON 作底，再用该行 YAML 显式键覆盖，浅合并）。
+profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块替换**，不是深合并。所以从旧版单行升级时，
+必须把原来那一行的配置交给每一行，二选一：
+
+1. **推荐（不重复配置）**：把原先写在 profile 里 `id: dsh-ops-conventions` 行内的覆盖键（`writeWhitelist`、`blockedTools`、
+   `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 5 行
+   精简配置：
+
+   ```yaml
+   - id: dsh-ops-conventions-bell
+     name: "dsh-ops-conventions/bell"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-write-gates
+     name: "dsh-ops-conventions/write-gates"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-reply-gates
+     name: "dsh-ops-conventions/reply-gates"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-exec-tools
+     name: "dsh-ops-conventions/exec-tools"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-observability
+     name: "dsh-ops-conventions/observability"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   ```
+
+2. **最少改动**：把旧行的 5 处整块复制成 5 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
+   `- id: dsh-ops-conventions` 行：新 patch 里没有这个 id，旧行既不会生效，也容易误以为还在配置。
+
+5 行的 `config` 应保持一致（同一份配置）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
+否则各组件对同一开关的理解会不一致。
+
+**组件间依赖按运行时挂载判定**：`write-gates` 的裸写禁区/裸调用拦截依赖 `exec-tools` 提供受控通道，
+`replyCheckBlock` 依赖 `reply-gates` 产出违规记录；伙伴组件没挂载时这些门自动闲置（不会把人锁死），
+伙伴挂载后自动生效，卸载后再次闲置。`ops_run` 的调用方授权跟着 `exec-tools` 走，关掉 `write-gates` 不会削弱它。
+`features` 组开关与单项开关语义不变；`features.bell=false` 现在只关门铃本身，不再连带跳过同一轮的状态/维护/回复检查。
+
 ### 窄工具（`ops_run`，默认关闭）
 
 只解决一件事：让 agent 在**不放开任意执行**的前提下，跑你指定的那几个脚本。

@@ -36,6 +36,11 @@ jobs:
         run: |
           node --version
           node --check index.mjs
+          node --check bell.mjs
+          node --check write-gates.mjs
+          node --check reply-gates.mjs
+          node --check exec-tools.mjs
+          node --check observability.mjs
           node --check rule.mjs
           node --check install.mjs
 

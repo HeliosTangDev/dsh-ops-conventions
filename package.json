@@ -17,6 +17,11 @@
     "main":  "index.mjs",
     "exports":  {
                     ".":  "./index.mjs",
+                    "./bell":  "./bell.mjs",
+                    "./write-gates":  "./write-gates.mjs",
+                    "./reply-gates":  "./reply-gates.mjs",
+                    "./exec-tools":  "./exec-tools.mjs",
+                    "./observability":  "./observability.mjs",
                     "./rule":  "./rule.mjs",
                     "./narrow":  "./narrow.mjs",
                     "./config":  "./config.mjs",
@@ -24,6 +29,11 @@
                 },
     "files":  [
                   "index.mjs",
+                  "bell.mjs",
+                  "write-gates.mjs",
+                  "reply-gates.mjs",
+                  "exec-tools.mjs",
+                  "observability.mjs",
                   "rule.mjs",
                   "narrow.mjs",
                   "config.mjs",

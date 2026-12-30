@@ -1,3 +1,24 @@
+## 未发布（2026-12-30）
+
+### 拆分：单包拆成 5 个可独立开关的组件（门铃 / 写入门禁 / 回复门 / 窄工具 / 观测）
+- 起因：此前 `dsh-ops-conventions` 整包一个 `apply`，插件页只有一条开关；想单关门铃/单关窄工具做不到。
+- 改法：`cordis.patch.yml` 改为插入 5 行同包子路径组件：`dsh-ops-conventions/bell`、`write-gates`、`reply-gates`、`exec-tools`、`observability`
+  （行 id 为 `dsh-ops-conventions-<组件>`）；`package.json` 的 `exports`/`files` 补齐 5 个入口；新增 `bell.mjs` 等 5 个小入口。
+- 共享核心：`index.mjs` 仍是核心（配置解析/合并、规则、gate-marks 落盘、会话 Symbol 标记、日志/信号），导出
+  `applyComponent(ctx, config, 组件名)`；5 个入口按组件名只注册自己的钩子/工具。跨组件状态放 `globalThis[Symbol.for(...)]`，
+  按 `logFile` 隔离部署（测试互不串），同进程内 5 个组件实例共享已注入版本、回复缓存、已读标记与写入计数。
+- 依赖处理：`ops_run` 的调用方授权从写入门禁挪到 `exec-tools`（跟工具走）；`write-gates` 的裸写禁区/裸调用拦截仅在
+  `exec-tools` 组件实际挂载时生效，`replyCheckBlock` 仅在 `reply-gates` 挂载时生效；伙伴组件卸载后自动闲置。
+- 行为澄清：`features.bell=false` 只关门铃，不再像以前那样在首个 pre-step 早退、连带跳过状态/维护/信号/压缩/回复检查；
+  模型交互策略注入归 `bell` 组件，不再受 `features.bell` 影响（组件关掉才停）。
+- 根入口 `index.mjs` 的 `apply` 保留为「一次全装」（兼容旧 profile 与既有测试），但 bundle patch 不再插入它，避免重复注册。
+- 配置迁移：5 行各读自己的 `config`（`configFile` 打底 + YAML 显式键覆盖）。旧 profile 的 `id: dsh-ops-conventions` 行
+  不再匹配任何 bundle 行，必须改成 5 行并把原 config 交给每一行（推荐把覆盖键挪进 `configFile` JSON，5 行只写 `configFile`）；
+  未迁移时 5 行会按默认配置加载（只有门铃 + INDEX 门开，窄工具/待办门/结构门/回复扫描等全部关闭）。
+- 测试：新增 `test/components.test.mjs` 4 例（patch/exports 契约、每组件只注册自己的钩子、伙伴组件挂载/卸载时依赖门的启停、
+  5 个独立 ctx 合起来等价于单入口）；原有 223 例保持通过（1 例 --target 红门跳过）。
+- 版本号保持 0.16.0（发布时再 bump）。
+
 ## 0.16.0（2026-12-27）
 
 ### 适配：宿主声明放宽到 DSH 0.4.0-rc.1

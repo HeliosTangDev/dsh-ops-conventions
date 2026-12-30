@@ -1,0 +1,368 @@
+// 组件拆分契约与隔离测试（2026-12-30）：
+//  - cordis.patch.yml 恰好 5 行组件（同包子路径 name），package.json exports/files 齐全；
+//  - 5 个入口各自可独立导入、只注册自己的钩子，单独加载不会带上别组的注入/门禁/工具；
+//  - 跨组件依赖（裸写门/裸调用门→exec-tools，replyCheckBlock→reply-gates）按运行时是否挂载判定；
+//  - 5 个组件分别挂在独立 ctx 上时，合起来与旧的「一次全装」入口行为一致。
+import test from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability"];
+const COMPONENT_IDS = COMPONENTS.map((c) => `dsh-ops-conventions-${c}`);
+const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
+
+let runtimePromise;
+async function loadRuntime() {
+  if (runtimePromise) return runtimePromise;
+  runtimePromise = (async () => {
+    const dir = mkdtempSync(join(tmpdir(), "opsconv-components-"));
+    // 宿主包桩：@deepseek-ai/dsh-llm 与 @deepseek-ai/dsh-tools 在仓库里不可解析，按 guard.test 的做法重写到桩。
+    writeFileSync(join(dir, "stub-llm.mjs"), "export function createUserMessage(p){ return { role: 'user', ...p }; }\n", "utf8");
+    writeFileSync(join(dir, "stub-tools.mjs"), "export function defineTool(t){ return t; }\n", "utf8");
+    const ruleHref = pathToFileURL(join(root, "rule.mjs")).href;
+    const configHref = pathToFileURL(join(root, "config.mjs")).href;
+    const code = readFileSync(join(root, "index.mjs"), "utf8")
+      .replace('from "./rule.mjs"', `from "${ruleHref}"`)
+      .replace('from "./config.mjs"', `from "${configHref}"`)
+      .replace('from "@deepseek-ai/dsh-llm"', 'from "./stub-llm.mjs"')
+      .replaceAll('import("@deepseek-ai/dsh-tools")', 'import("./stub-tools.mjs")');
+    writeFileSync(join(dir, "index.mjs"), code, "utf8");
+    copyFileSync(join(root, "narrow.mjs"), join(dir, "narrow.mjs"));
+    const skills = join(dir, "skills");
+    mkdirSync(skills, { recursive: true });
+    writeFileSync(join(skills, "INDEX.md"), "# index\n", "utf8");
+    writeFileSync(join(skills, "VERSION"), "17\n", "utf8");
+    const mods = {};
+    for (const c of COMPONENTS) {
+      copyFileSync(join(root, `${c}.mjs`), join(dir, `${c}.mjs`));
+      mods[c] = await import(pathToFileURL(join(dir, `${c}.mjs`)).href);
+    }
+    return { dir, mods, skills, indexPath: join(skills, "INDEX.md") };
+  })();
+  return runtimePromise;
+}
+
+function makeCtx() {
+  const handlers = new Map();
+  const tools = new Map();
+  const disposers = [];
+  return {
+    handlers,
+    tools,
+    ctx: {
+      logger: { info() {} },
+      on(name, fn, opts) {
+        if (!handlers.has(name)) handlers.set(name, []);
+        handlers.get(name).push({ fn, opts });
+        return () => {};
+      },
+      effect(fn) {
+        const d = fn();
+        if (typeof d === "function") disposers.push(d);
+      },
+      tools: {
+        register(tool) {
+          tools.set(tool.name, tool);
+        },
+      },
+    },
+    dispose() {
+      while (disposers.length) disposers.pop()();
+    },
+  };
+}
+
+function mount(rt, component, config) {
+  const m = makeCtx();
+  rt.mods[component].apply(m.ctx, { skillsDir: rt.skills, ...config });
+  return m;
+}
+
+// 模拟 Cordis 中间件链：prepend 的处理器排前面；每个处理器调用 next() 进入内层。
+function execList(mounts, event) {
+  const list = [];
+  for (const m of mounts) {
+    for (const h of m.handlers.get(event) ?? []) {
+      if (h.opts?.prepend) list.unshift(h.fn);
+      else list.push(h.fn);
+    }
+  }
+  return list;
+}
+
+async function dispatch(list, arg, base) {
+  let next = base;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const fn = list[i];
+    const inner = next;
+    next = () => fn(arg, inner);
+  }
+  return next();
+}
+
+async function enterTurn(mounts, sess, text, extra = []) {
+  const decision = { kind: "enter", messages: [...extra, { role: "user", content: text }] };
+  const arg = { agent: { session: sess }, messages: decision.messages };
+  return dispatch(execList(mounts, "agent/pre-step"), arg, async () => decision);
+}
+
+async function tryTool(mounts, sess, name, args = { file_path: "D:/tmp/x.txt" }) {
+  const arg = { name, arguments: args, agent: { session: sess } };
+  return dispatch(execList(mounts, "tools/pre-execute"), arg, async () => ({ kind: "allow" }));
+}
+
+function fire(mounts, event, ...args) {
+  for (const m of mounts) for (const h of m.handlers.get(event) ?? []) h.fn(...args);
+}
+
+function markRead(mounts, sess, indexPath) {
+  fire(mounts, "tools/result", { name: "read", arguments: { file_path: indexPath }, agent: { session: sess } }, { isError: false });
+}
+
+function hasText(result, text) {
+  return JSON.stringify(result?.messages ?? []).includes(text);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("组件契约：cordis.patch.yml 恰好 5 行组件（id + 子路径 name），exports/files 齐全", async () => {
+  const patch = readFileSync(join(root, "cordis.patch.yml"), "utf8");
+  const ids = [...patch.matchAll(/^\s*-\s*id:\s*(\S+)\s*$/gm)].map((m) => m[1]);
+  const names = [...patch.matchAll(/^\s*name:\s*['"]?([^'"\s]+)['"]?\s*$/gm)].map((m) => m[1]);
+  assert.deepEqual(ids, COMPONENT_IDS);
+  assert.deepEqual(names, COMPONENTS.map((c) => `dsh-ops-conventions/${c}`));
+  assert.ok(!ids.includes("dsh-ops-conventions"), "旧的单行入口不能再出现在 patch 里（否则整包会重复注册）");
+
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.equal(pkg.exports["."], "./index.mjs");
+  for (const c of COMPONENTS) {
+    assert.equal(pkg.exports[`./${c}`], `./${c}.mjs`, `exports 缺 ./${c}`);
+    assert.ok(pkg.files.includes(`${c}.mjs`), `files 缺 ${c}.mjs`);
+  }
+  assert.ok(pkg.files.includes("index.mjs"));
+  assert.equal(pkg.dsh?.bundle?.patch, "./cordis.patch.yml");
+
+  const rt = await loadRuntime();
+  for (const c of COMPONENTS) {
+    const mod = rt.mods[c];
+    assert.equal(mod.name, `dsh-ops-conventions/${c}`);
+    assert.deepEqual(mod.inject, ["agents", "tools"]);
+    assert.equal(typeof mod.apply, "function");
+  }
+});
+
+test("组件隔离：每个入口只注册自己的钩子，单独加载不会带上别组的注入/门禁/工具", async () => {
+  const rt = await loadRuntime();
+  const report = join(rt.dir, "MAINT-iso.md");
+  writeFileSync(report, "# r\n\n## Issues\n- broken iso\n", "utf8");
+  const common = {
+    enforce: true,
+    planGate: true,
+    maintReport: report,
+    replyChecks: [{ id: "need-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" }],
+    replyCheckBlock: true,
+  };
+  const badReply = { role: "assistant", content: [{ type: "text", text: "现场 bell=v17" }] };
+
+  // 1) bell：只有注入；配置了 replyChecks/maintReport 也不提醒
+  {
+    const m = mount(rt, "bell", { ...common, logFile: join(rt.dir, "iso-bell.log") });
+    assert.equal(m.handlers.has("tools/pre-execute"), false, "bell 不应注册守卫");
+    assert.equal(m.handlers.has("tools/result"), false);
+    assert.equal(m.tools.size, 0, "bell 不应注册工具");
+    const s = { id: "iso-bell-s" };
+    const r1 = await enterTurn([m], s, "你好");
+    assert.ok(hasText(r1, "操作约定"), "bell 首轮应注入门铃");
+    assert.ok(!hasText(r1, "维护报告"), "bell 不注入维护摘要");
+    const r2 = await enterTurn([m], s, "继续", [badReply]);
+    assert.ok(!hasText(r2, "回复核对"), "bell 不跑 replyChecks");
+  }
+
+  // 2) write-gates：有守卫/观察钩子与共享事件采集，不注入、不注册工具
+  {
+    const m = mount(rt, "write-gates", { ...common, logFile: join(rt.dir, "iso-wg.log") });
+    assert.ok(m.handlers.has("tools/pre-execute"));
+    assert.ok(m.handlers.has("tools/result"));
+    assert.equal(m.tools.size, 0, "write-gates 不应注册工具");
+    const s = { id: "iso-wg-s" };
+    const r = await enterTurn([m], s, "改文件");
+    assert.ok(!hasText(r, "操作约定"), "write-gates 不注入门铃");
+    assert.ok(!hasText(r, "维护报告"), "write-gates 不注入维护摘要");
+    assert.equal((await tryTool([m], s, "write", { file_path: "D:/tmp/wg.txt" })).kind, "deny");
+    markRead([m], s, rt.indexPath);
+    assert.equal((await tryTool([m], s, "write", { file_path: "D:/tmp/wg.txt" })).kind, "allow");
+  }
+
+  // 3) reply-gates：只提醒回复违规；没有 tools/pre-execute（不拦写），不注入门铃/维护摘要
+  {
+    const m = mount(rt, "reply-gates", { ...common, logFile: join(rt.dir, "iso-rg.log") });
+    assert.equal(m.handlers.has("tools/pre-execute"), false, "reply-gates 不应注册写入门禁");
+    assert.equal(m.handlers.has("tools/result"), false);
+    assert.equal(m.tools.size, 0);
+    const s = { id: "iso-rg-s" };
+    const r1 = await enterTurn([m], s, "你好");
+    assert.ok(!hasText(r1, "操作约定"), "reply-gates 不注入门铃");
+    assert.ok(!hasText(r1, "维护报告"));
+    const r2 = await enterTurn([m], s, "继续", [badReply]);
+    assert.ok(hasText(r2, "回复核对"), "reply-gates 命中要注入修正提醒");
+  }
+
+  // 4) exec-tools：只注册工具 + ops_run 授权层；不做 INDEX 写入门禁
+  {
+    const m = mount(rt, "exec-tools", {
+      ...common,
+      logFile: join(rt.dir, "iso-et.log"),
+      statusTool: true,
+      narrowTool: true,
+      writeTool: false,
+      narrowConfigFile: join(rt.dir, "iso-tools-run-missing.json"),
+      narrowRoot: rt.dir,
+    });
+    for (let i = 0; i < 100 && m.tools.size < 2; i++) await sleep(10);
+    assert.deepEqual([...m.tools.keys()].sort(), ["ops_run", "ops_status"]);
+    assert.equal(m.handlers.has("tools/result"), false, "exec-tools 不注册写入观察钩子");
+    const s = { id: "iso-et-s" };
+    const r = await enterTurn([m], s, "执行");
+    assert.ok(!hasText(r, "操作约定"));
+    assert.equal((await tryTool([m], s, "write", { file_path: "D:/tmp/et.txt" })).kind, "allow", "只装 exec-tools 不应有 INDEX 门禁");
+    assert.equal((await tryTool([m], s, "ops_run", { id: "nope", args: [] })).kind, "allow", "未知 id 交给工具执行路径拒绝");
+  }
+
+  // 5) observability：只做观测注入；不注入门铃、不跑 replyChecks、不注册守卫/工具
+  {
+    const m = mount(rt, "observability", { ...common, logFile: join(rt.dir, "iso-obs.log") });
+    assert.equal(m.handlers.has("tools/pre-execute"), false, "observability 不应注册守卫");
+    assert.equal(m.handlers.has("tools/result"), false);
+    assert.equal(m.tools.size, 0);
+    const s = { id: "iso-obs-s" };
+    const r1 = await enterTurn([m], s, "你好");
+    assert.ok(!hasText(r1, "操作约定"), "observability 不注入门铃");
+    assert.ok(hasText(r1, "维护报告"), "observability 注入维护摘要");
+    const r2 = await enterTurn([m], s, "继续", [badReply]);
+    assert.ok(!hasText(r2, "回复核对"), "observability 不跑 replyChecks");
+  }
+});
+
+test("依赖隔离：write-gates 单独加载时裸写门/回复门闲置；伙伴挂载后生效、卸载后再闲置", async () => {
+  const rt = await loadRuntime();
+  const cfg = {
+    logFile: join(rt.dir, "partner.log"),
+    enforce: true,
+    narrowTool: true,
+    writeTool: false,
+    writeWhitelist: [join(rt.dir, "partner-allow.json")],
+    replyCheckBlock: true,
+    replyChecks: [{ id: "x", pattern: "x", message: "x" }],
+  };
+  const allow = cfg.writeWhitelist[0];
+  const wg = mount(rt, "write-gates", cfg);
+  const s = { id: "partner-s" };
+  await enterTurn([wg], s, "开始");
+  markRead([wg], s, rt.indexPath);
+
+  // 裸写门候选路径来自 writeWhitelist；exec-tools 没挂 → 闲置
+  assert.equal((await tryTool([wg], s, "write", { file_path: allow })).kind, "allow", "exec-tools 不在时裸写门应闲置");
+  // 会话上残留回复违规记录，但 reply-gates 没挂 → replyCheckBlock 不生效
+  s[REPLY_VIOLATION] = { key: "need-time", ids: ["need-time"], turns: 1, sig: "sig-x" };
+  assert.equal((await tryTool([wg], s, "write", { file_path: "D:/tmp/partner-safe.txt" })).kind, "allow", "reply-gates 不在时回复门应闲置");
+  delete s[REPLY_VIOLATION];
+
+  // 挂上 exec-tools（同一个 logFile = 同一套部署）→ 裸写门立即生效
+  const et = mount(rt, "exec-tools", { ...cfg, narrowConfigFile: join(rt.dir, "partner-tools-run.json"), narrowRoot: rt.dir });
+  assert.equal((await tryTool([wg, et], s, "write", { file_path: allow })).kind, "deny", "exec-tools 挂载后裸写门应生效");
+
+  // 挂上 reply-gates 并产生真实违规 → 回复门生效
+  const rg = mount(rt, "reply-gates", cfg);
+  const s2 = { id: "partner-s2" };
+  await enterTurn([wg, rg], s2, "开始");
+  markRead([wg], s2, rt.indexPath);
+  await enterTurn([wg, rg], s2, "继续", [{ role: "assistant", content: [{ type: "text", text: "x" }] }]);
+  const denied = await tryTool([wg, rg, et], s2, "write", { file_path: "D:/tmp/partner-safe2.txt" });
+  assert.equal(denied.kind, "deny");
+  assert.ok(denied.reason.includes("回复核对"), denied.reason);
+
+  // 卸载 exec-tools → 裸写门重新闲置（另一个会话不受回复违规影响）
+  et.dispose();
+  assert.equal((await tryTool([wg, rg], s, "write", { file_path: allow })).kind, "allow", "exec-tools 卸载后裸写门应闲置");
+});
+
+test("5 个组件分别挂载（独立 ctx）合起来等价于旧的单入口全量行为", async () => {
+  const rt = await loadRuntime();
+  const report = join(rt.dir, "MAINT-all.md");
+  writeFileSync(report, "# r\n\n## Issues\n- broken all\n", "utf8");
+  const allow = join(rt.dir, "all-allow.json");
+  const cfg = {
+    logFile: join(rt.dir, "all.log"),
+    enforce: true,
+    maintReport: report,
+    replyChecks: [{ id: "need-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" }],
+    replyCheckBlock: true,
+    statusTool: true,
+    narrowTool: true,
+    narrowConfigFile: join(rt.dir, "all-tools-run.json"),
+    narrowRoot: rt.dir,
+    writeWhitelist: [allow],
+  };
+  const mounts = COMPONENTS.map((c) => mount(rt, c, cfg));
+  const et = mounts[COMPONENTS.indexOf("exec-tools")];
+  for (let i = 0; i < 100 && et.tools.size < 2; i++) await sleep(10);
+  assert.deepEqual([...et.tools.keys()].sort(), ["ops_run", "ops_status"]);
+
+  const s = { id: "all-s" };
+  const r1 = await enterTurn(mounts, s, "你好");
+  assert.ok(hasText(r1, "操作约定"), "门铃注入一次");
+  assert.ok(hasText(r1, "维护报告"), "维护摘要");
+  assert.equal((JSON.stringify(r1.messages).match(/\[操作约定/g) || []).length, 1, "5 个 pre-step 监听不能各注入一次门铃");
+  const r1b = await enterTurn(mounts, s, "再聊");
+  assert.ok(!hasText(r1b, "操作约定"), "同版本第二轮不再重复注入");
+
+  assert.equal((await tryTool(mounts, s, "write", { file_path: "D:/tmp/all.txt" })).kind, "deny", "未读 INDEX 仍拒写");
+  markRead(mounts, s, rt.indexPath);
+  assert.equal((await tryTool(mounts, s, "write", { file_path: "D:/tmp/all.txt" })).kind, "allow");
+  assert.equal((await tryTool(mounts, s, "write", { file_path: allow })).kind, "deny", "裸写门生效");
+
+  const s2 = { id: "all-s2" };
+  await enterTurn(mounts, s2, "开始");
+  markRead(mounts, s2, rt.indexPath);
+  const r2 = await enterTurn(mounts, s2, "继续", [{ role: "assistant", content: [{ type: "text", text: "现场 bell=v17" }] }]);
+  assert.ok(hasText(r2, "回复核对"), "回复门生效");
+  const blocked = await tryTool(mounts, s2, "write", { file_path: "D:/tmp/all2.txt" });
+  assert.equal(blocked.kind, "deny");
+  assert.ok(blocked.reason.includes("回复核对"), "replyCheckBlock 在组合挂载下生效");
+});
+
+test("配置按行：profile 行只写 configFile 时，各组件从外置 JSON 拿到完整配置", async () => {
+  const rt = await loadRuntime();
+  const report = join(rt.dir, "MAINT-cfg.md");
+  writeFileSync(report, "# r\n\n## Issues\n- broken cfg\n", "utf8");
+  const cfgFile = join(rt.dir, "ops-config.json");
+  writeFileSync(
+    cfgFile,
+    JSON.stringify({
+      skillsDir: rt.skills,
+      logFile: join(rt.dir, "cfgfile.log"),
+      enabled: true,
+      enforce: true,
+      maintReport: report,
+      replyChecks: [{ id: "need-time", pattern: "bell=v\\d+", require: "@\\d{1,2}:\\d{2}", message: "报状态要带采样时间" }],
+      replyCheckBlock: true,
+    }),
+    "utf8",
+  );
+  const row = { configFile: cfgFile };
+  const bell = mount(rt, "bell", row);
+  const wg = mount(rt, "write-gates", row);
+  const obs = mount(rt, "observability", row);
+  const mounts = [bell, wg, obs];
+  const s = { id: "cfg-s" };
+  const r1 = await enterTurn(mounts, s, "你好");
+  assert.ok(hasText(r1, "操作约定"), "bell 从 configFile 读到 skillsDir");
+  assert.ok(hasText(r1, "维护报告"), "observability 从 configFile 读到 maintReport");
+  assert.equal((await tryTool(mounts, s, "write", { file_path: "D:/tmp/cfg.txt" })).kind, "deny", "write-gates 从 configFile 读到 enforce");
+  markRead(mounts, s, rt.indexPath);
+  assert.equal((await tryTool(mounts, s, "write", { file_path: "D:/tmp/cfg.txt" })).kind, "allow");
+});
