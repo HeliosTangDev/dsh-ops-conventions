@@ -665,3 +665,32 @@ function planSession(id, workspace) {
 function recordWrite(handlers, sess, name, args) {
   handlers.get("tools/result")({ name, arguments: args, agent: { session: sess } }, { isError: false });
 }
+
+test("模型交互策略：同模型同哈希只注入一次，换模型或改策略文件后重注入", async () => {
+  const { dir, handlers } = await loadPlugin();
+  const strategyFile = join(dir, "skills", "model-interaction-strategies.md");
+  writeFileSync(strategyFile, "## 默认\n默认保守策略\n\n## deepseek-flash\nFlash 交互策略\n", "utf8");
+  const s = session("ms1");
+  let current = { provider: "deepseek-official", model: "deepseek-flash" };
+  const agent = { session: s, model: { current: () => current } };
+  const run = async () => {
+    const decision = { kind: "enter", messages: [{ role: "user", content: "你好" }] };
+    const r = await handlers.get("agent/pre-step")({ agent, messages: decision.messages }, async () => decision);
+    return r.messages.filter((m) => JSON.stringify(m).includes("模型交互策略"));
+  };
+  let got = await run();
+  assert.equal(got.length, 1);
+  assert.match(JSON.stringify(got[0]), /Flash 交互策略/);
+  got = await run();
+  assert.equal(got.length, 0, "same model/hash must not inject again");
+  current = { provider: "deepseek-official", model: "some-new-model" };
+  got = await run();
+  assert.equal(got.length, 1);
+  assert.match(JSON.stringify(got[0]), /默认保守策略/);
+  current = { provider: "deepseek-official", model: "deepseek-flash" };
+  got = await run();
+  assert.match(JSON.stringify(got[0]), /Flash 交互策略/);
+  writeFileSync(strategyFile, "## 默认\n默认保守策略 v2\n\n## deepseek-flash\nFlash 交互策略 v2\n", "utf8");
+  got = await run();
+  assert.match(JSON.stringify(got[0]), /Flash 交互策略 v2/);
+});

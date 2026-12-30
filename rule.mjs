@@ -123,6 +123,35 @@ export function reminderText(version, indexPath, opts = {}) {
   );
 }
 
+/** 解析模型交互策略清单：每个 `## 标题` 一节，标题按小写 key；返回 Map。 */
+export function parseModelStrategies(text) {
+  const map = new Map();
+  const src = String(text ?? "").replace(/\r\n?/g, "\n");
+  const headings = [...src.matchAll(/^##[ \t]+(.+?)[ \t]*$/gm)];
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    const key = String(h[1] ?? "").trim().toLowerCase();
+    const end = i + 1 < headings.length ? headings[i + 1].index : src.length;
+    const body = src.slice(h.index + h[0].length, end).trim();
+    if (key && body) map.set(key, body);
+  }
+  return map;
+}
+
+/**
+ * 取当前模型匹配的策略正文：优先 provider/model 精确项，其次裸 model 名（忽略大小写），
+ * 都没命中则取“默认/default”一节；没有则返回 ""。
+ */
+export function pickModelStrategy(map, model, provider = "") {
+  const def = map.get("默认") || map.get("default") || "";
+  const m = String(model ?? "").trim().toLowerCase();
+  const p = String(provider ?? "").trim().toLowerCase();
+  if (!m) return def;
+  if (p && map.has(`${p}/${m}`)) return map.get(`${p}/${m}`);
+  if (map.has(m)) return map.get(m);
+  return def;
+}
+
 /** 维护报告的 Issues 摘要：没有 Issues 返回 ""（正常情况零注入成本）；reportPath 用于提示位置 */
 export function maintHintText(report, reportPath = "") {
   const s = String(report ?? "");

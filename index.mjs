@@ -73,6 +73,8 @@ import {
   pickPrevReply,
   isGuardDenyMessage,
   sameSessionId,
+  parseModelStrategies,
+  pickModelStrategy,
 } from "./rule.mjs";
 
 export const name = "dsh-ops-conventions";
@@ -179,6 +181,7 @@ export function apply(ctx, config = {}) {
   }
   const indexPath = join(skillsDir, "INDEX.md");
   const versionFile = join(skillsDir, "VERSION");
+  const modelStrategyFile = join(skillsDir, "model-interaction-strategies.md");
   // 可选：待办镜像（默认不启用；配置 todoFile 才参与硬拦截）
   const todoFile = feat.todoGate && typeof config.todoFile === "string" ? config.todoFile : "";
   const maintReport = feat.maintHint && typeof config.maintReport === "string" ? config.maintReport : "";
@@ -331,6 +334,7 @@ export function apply(ctx, config = {}) {
   const replyTimeCheck =
     config.replyTimeCheck && typeof config.replyTimeCheck === "object" ? config.replyTimeCheck : null;
   const delivered = new Map(); // sessionId -> version（兜底）
+  const modelStrategyDelivered = new Map(); // sessionId -> 模型策略 key（无 session 对象时兜底）
   const compactionSeen = new Map(); // sessionId -> 已提示过的压缩次数（无 session 对象时兜底）
   const compactWarnSeen = new Map(); // sessionId -> 是否已发过阈值预警
   const projectionCache = new Map(); // path -> { mtimeMs, size, stats }
@@ -537,6 +541,7 @@ export function apply(ctx, config = {}) {
   log(`guard loaded  enforce=${enforce}  blocked=${blockedTools.join(",")}`);
 
   const GATE = Symbol.for("dsh.opsConventions.injectedVersion");
+  const MODEL_STRATEGY = Symbol.for("dsh.opsConventions.modelStrategy");
   const READ_INDEX = Symbol.for("dsh.opsConventions.indexRead");
   const READ_TODO = Symbol.for("dsh.opsConventions.todoMirrorRead");
   const TODO_CHECKED = Symbol.for("dsh.opsConventions.todoChecked");
@@ -688,6 +693,42 @@ export function apply(ctx, config = {}) {
               },
             }),
           ];
+        }
+
+        // 模型交互策略：本地比较当前 provider/model 与策略文件哈希，模型变化或清单改版后只注入对应一节一次。
+        try {
+          if (existsSync(modelStrategyFile)) {
+            const cur = typeof agent?.model?.current === "function" ? agent.model.current() : null;
+            if (cur && typeof cur.model === "string" && cur.model) {
+              const raw = readFileSync(modelStrategyFile, "utf8");
+              const hash = createHash("sha256").update(raw).digest("hex").slice(0, 12);
+              const mkey = `${String(cur.provider ?? "")}/${cur.model}@${hash}`;
+              const mprev = sess ? sess[MODEL_STRATEGY] : modelStrategyDelivered.get(sid);
+              if (mprev !== mkey) {
+                const body = pickModelStrategy(parseModelStrategies(raw), cur.model, cur.provider);
+                if (body) {
+                  if (sess) sess[MODEL_STRATEGY] = mkey;
+                  modelStrategyDelivered.set(sid, mkey);
+                  const strategyText =
+                    `[模型交互策略] 当前模型：${String(cur.provider ?? "?")}/${cur.model}（策略文件 sha ${hash}）\n` + body;
+                  log(`model strategy inject ${mkey} session=${sid} chars=${strategyText.length}`);
+                  messages = [
+                    ...messages,
+                    createUserMessage({
+                      content: [{ type: "text", text: strategyText }],
+                      source: {
+                        kind: "plugin:dsh-ops-conventions",
+                        plugin: "dsh-ops-conventions",
+                        form: "instructions",
+                      },
+                    }),
+                  ];
+                }
+              }
+            }
+          }
+        } catch (e) {
+          log(`model strategy error: ${e?.message ?? String(e)}`);
         }
 
         // 现场状态：每会话注入一次，数字直接读文件（仅在配置 status: true 时启用）
