@@ -84,11 +84,12 @@ import {
 export const name = "dsh-ops-conventions";
 export const inject = ["agents", "tools"];
 
-// 组件拆分（2026-12-30，2027-01-01 加 model-chain）：同一个包按子路径导出 6 个可独立开关的入口
-// （bell / write-gates / reply-gates / exec-tools / observability / model-chain）；
+// 组件拆分（2026-12-30，2027-01-01 加 model-chain，同日 exec-tools 拆为 ops-run / ops-write）：
+// 同一个包按子路径导出 7 个可独立开关的入口
+// （bell / write-gates / reply-gates / ops-run / ops-write / observability / model-chain）；
 // 本文件既是共享核心（配置解析、共享状态、全部注册逻辑），也是旧的「一次全装」根入口。
-// 根入口 apply() 等价于把 6 个组件同时挂载，供既有测试与手工直接挂根入口的场景继续使用。
-export const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability", "model-chain"];
+// 根入口 apply() 等价于把 7 个组件同时挂载，供既有测试与手工直接挂根入口的场景继续使用。
+export const COMPONENTS = ["bell", "write-gates", "reply-gates", "ops-run", "ops-write", "observability", "model-chain"];
 
 // 跨组件共享的运行时状态：同一套部署（以 logFile 为键）内的多个组件入口
 // 会各自调用 applyComponent，但必须看到同一份会话标记/缓存/延迟注入状态。
@@ -173,7 +174,9 @@ export function applyComponent(ctx, config = {}, component = "all") {
   const runBell = has("bell");
   const runWriteGates = has("write-gates");
   const runReplyGates = has("reply-gates");
-  const runExecTools = has("exec-tools");
+  // 2027-01-01：exec-tools 拆为两个组件，组件行开关直接决定对应工具是否注册（不再用行内窄/写开关二次控制）。
+  const runOpsRun = has("ops-run");
+  const runOpsWrite = has("ops-write");
   const runObservability = has("observability");
   const runModelChain = has("model-chain");
   // B 方案（2026-11-20）：配置外置——路径类键放插件自己的 JSON，YAML 只留开关。
@@ -275,25 +278,29 @@ export function applyComponent(ctx, config = {}, component = "all") {
     return bellExtra;
   }
   const structGates = feat.structGate ? buildStructGates(config) : [];
+  const writeWhitelist = normalizeWriteWhitelist(config.writeWhitelist);
+  const narrowConfigFile = typeof config.narrowConfigFile === "string" ? config.narrowConfigFile : "";
   // 裸写禁区（2026-11-21，A2）：这几个文件只走 ops_write / ops_run 固定入口。
-  // 没有免审批通道时自动不启用（否则会把人锁死，拒绝理由也没地方可指）。
+  // 候选路径只看配置；是否真正生效仍由 ops-write 组件在运行时判定。
+  // ops-write 只在 writeWhitelist 非空时注册 ops_write，所以空名单不启用，避免把人锁死。
   const denyRawWritePaths =
-    feat.rawWriteGate && (feat.opsRun || feat.opsWrite) ? rawWritePathsFrom(config) : [];
+    feat.rawWriteGate && writeWhitelist.length > 0 ? rawWritePathsFrom(config) : [];
   const denyRawWriteHint = typeof config.denyRawWriteHint === "string" ? config.denyRawWriteHint.trim() : "";
-  // 裸调用拦截（2026-11-21，B）：这些命令只能走 ops_run；没有 ops_run 时自动不启用（防锁死）。
-  const bareDenyRules = feat.bareCommandGate && feat.opsRun ? buildBareDenyRules(config) : [];
+  // 裸调用拦截（2026-11-21，B）：这些命令只能走 ops_run；实际是否生效由 ops-run 组件在运行时判定。
+  // ops-run 只在 narrowConfigFile 非空时注册 ops_run，所以没配白名单文件不启用，避免把人锁死。
+  const bareDenyRules = feat.bareCommandGate && narrowConfigFile.trim() ? buildBareDenyRules(config) : [];
   if (runWriteGates && feat.bareCommandGate) {
     log(
       bareDenyRules.length
         ? `bare-deny gate: rules=${bareDenyRules.length}`
-        : "bare-deny gate: idle (opsRun off)",
+        : "bare-deny gate: idle (narrowConfigFile not configured)",
     );
   }
   if (runWriteGates && feat.rawWriteGate) {
     log(
       denyRawWritePaths.length
         ? `raw-write gate: paths=${denyRawWritePaths.length}`
-        : "raw-write gate: idle (opsRun/opsWrite both off)",
+        : "raw-write gate: idle (writeWhitelist empty)",
     );
   }
   // 大任务预规划门（2026-11-04）：累计写入不同文件/目录到阈值后，要求存在六段 PLAN.md
@@ -353,14 +360,6 @@ export function applyComponent(ctx, config = {}, component = "all") {
   const versionWarning = feat.versionWarn;
   const versionWarnFile = typeof config.versionWarnFile === "string" ? config.versionWarnFile : "";
   const installedProfileDirs = Array.isArray(config.installedProfileDirs) ? config.installedProfileDirs : [];
-  // 可选：只读状态工具 ops_status（默认关闭）
-  const statusTool = feat.statusTool;
-  // 可选：窄工具 ops_run（默认关闭；白名单来自配置文件，路径/参数/解释器都不接受调用方传入）
-  const narrowTool = feat.opsRun;
-  // 可选：宿主侧受控写文件 ops_write（默认关闭；路径白名单 + 内容校验 + 审计）
-  const writeTool = feat.opsWrite;
-  const writeWhitelist = normalizeWriteWhitelist(config.writeWhitelist);
-  const narrowConfigFile = typeof config.narrowConfigFile === "string" ? config.narrowConfigFile : "";
   const narrowRoot = typeof config.narrowRoot === "string" ? config.narrowRoot : "";
   let narrowMod = null;
   async function getNarrow() {
@@ -591,7 +590,7 @@ export function applyComponent(ctx, config = {}, component = "all") {
   }
 
   // 组件活跃登记：同一套部署（同 logFile）内，依赖其它组件的门禁（裸写/裸调用门依赖
-  // exec-tools 提供 ops_write/ops_run；replyCheckBlock 依赖 reply-gates 产出违规记录）
+  // ops-run / ops-write 提供 ops_run / ops_status / ops_write；replyCheckBlock 依赖 reply-gates 产出违规记录）
   // 在运行时按实际挂载情况判定；组件被关掉时通过 ctx.effect 的清理函数注销。
   for (const c of activeComponents) shared.components.set(c, (shared.components.get(c) || 0) + 1);
   try {
@@ -1190,8 +1189,8 @@ export function applyComponent(ctx, config = {}, component = "all") {
   );
 
   // 硬拦截：只要这次调用是"写类动作"，本会话未读 INDEX.md（+ 待办镜像）就拒绝（fail-open：异常放行并记日志）
-  // write-gates 注册完整守卫链；exec-tools 只注册 ops_run 的调用方授权（工具在哪个组件，授权就跟着哪个组件）。
-  if (runWriteGates || runExecTools) ctx.on(
+  // write-gates 注册完整守卫链；ops-run 只注册 ops_run 的调用方授权（工具在哪个组件，授权就跟着哪个组件）。
+  if (runWriteGates || runOpsRun) ctx.on(
     "tools/pre-execute",
     async (exec, next) => {
       try {
@@ -1208,7 +1207,7 @@ export function applyComponent(ctx, config = {}, component = "all") {
           }
         }
         // 窄工具授权层（2026-11-19）：宿主工具绕开会话沙箱，所以“按工作区/按会话授权”必须在这里判。
-        if (runExecTools && narrowTool && exec.name === "ops_run") {
+        if (runOpsRun && exec.name === "ops_run") {
           const mod = await getNarrow();
           if (mod) {
             const { scripts } = loadNarrowScripts(mod);
@@ -1331,7 +1330,7 @@ export function applyComponent(ctx, config = {}, component = "all") {
           }
         }
         // 裸写禁区（2026-11-21，A2）：命中即拒，把路指回受控通道，不给裸写留口子
-        if (componentActive("exec-tools") && denyRawWritePaths.length) {
+        if (componentActive("ops-write") && denyRawWritePaths.length) {
           const hit = rawWriteHit(exec.name, exec.arguments, denyRawWritePaths);
           if (hit) {
             const sidRaw = sess ? (sess.id ?? "default") : "default";
@@ -1347,7 +1346,7 @@ export function applyComponent(ctx, config = {}, component = "all") {
           }
         }
         // 裸调用拦截（2026-11-21，B）：这三种形态已有免审批入口，直连一律拒
-        if (componentActive("exec-tools") && bareDenyRules.length) {
+        if (componentActive("ops-run") && bareDenyRules.length) {
           const hit = bareDenyHit(exec.name, exec.arguments, bareDenyRules);
           if (hit) {
             const sidRaw2 = sess ? (sess.id ?? "default") : "default";
@@ -1489,9 +1488,9 @@ export function applyComponent(ctx, config = {}, component = "all") {
     }
   });
 
-  // ---- 只读状态工具 ops_status（2026-11-01；需 config.statusTool: true） ----
+  // ---- 只读状态工具 ops_status（2026-11-01；归 ops-run 组件，行启停即生效） ----
   // 动态 import：宿主没提供 @deepseek-ai/dsh-tools 时只记日志，不影响门铃/守卫。
-  if (runExecTools && statusTool) {
+  if (runOpsRun) {
     const pluginPkg = fileURLToPath(new URL("./package.json", import.meta.url));
     import("@deepseek-ai/dsh-tools")
       .then(({ defineTool }) => {
@@ -1532,10 +1531,10 @@ export function applyComponent(ctx, config = {}, component = "all") {
       .catch((err) => log(`status tool skipped: ${err?.message ?? String(err)}`));
   }
 
-  // ---- 窄工具 ops_run（2026-11-18；需 config.narrowTool: true） ----
+  // ---- 窄工具 ops_run（2026-11-18；归 ops-run 组件，行启停即生效；配置需 narrowConfigFile） ----
   // 只暴露「脚本 id + 白名单里的参数」：路径、cwd、解释器全部来自配置文件，
   // 不接受任意 path/args/cwd，spawn 不用 shell。逻辑在 narrow.mjs，这里只做注册与审计。
-  if (runExecTools && narrowTool) {
+  if (runOpsRun) {
     if (!narrowConfigFile) {
       log("narrow tool skipped: config.narrowConfigFile not set");
     } else {
@@ -1597,10 +1596,10 @@ export function applyComponent(ctx, config = {}, component = "all") {
     }
   }
 
-  // ---- 宿主侧受控写文件 ops_write（2026-11-21；需 config.writeTool: true + writeWhitelist）----
+  // ---- 宿主侧受控写文件 ops_write（2026-11-21；归 ops-write 组件，行启停即生效；配置需 writeWhitelist）----
   // 绕开会话沙箱，所以授权必须放在这里：绝对路径 + 白名单（精确文件或目录前缀）、拒 ..
   // 与 .dsh/profiles/node_modules、512KB 上限、.json 必须可解析、.ps1 自动补 BOM、每次审计。
-  if (runExecTools && writeTool) {
+  if (runOpsWrite) {
     if (!writeWhitelist.length) {
       log("write tool skipped: config.writeWhitelist empty");
     } else {

@@ -72,8 +72,9 @@ test("configFile 自身保留在合并结果里（供插件日志与状态行使
   assert.equal(r.config.configFile, "D:\\cfg.json");
 });
 
-// 2026-11-21（开关表 A）：features 只能"关"，不能凭空打开没配置的功能
-test("features 表：默认继承旧布尔键，features 里的 false 可关掉", () => {
+// 2026-11-21（开关表 A）：features 只能"关"，不能凭空打开没配置的功能。
+// 2027-01-01：执行工具改由 ops-run / ops-write 组件行控制，不再进入 features 开关表。
+test("features 表：默认继承旧布尔键，features 里的 false 可关掉；执行工具不再列入", () => {
   const base = {
     status: true,
     versionWarning: true,
@@ -89,18 +90,17 @@ test("features 表：默认继承旧布尔键，features 里的 false 可关掉"
   };
   const f = resolveFeatures(base);
   assert.equal(f.planGate, true);
-  assert.equal(f.opsRun, true);
-  assert.equal(f.opsWrite, true);
+  assert.equal("opsRun" in f, false);
+  assert.equal("opsWrite" in f, false);
+  assert.equal("statusTool" in f, false);
   assert.equal(f.structGate, true);
   assert.equal(f.replyCheck, true);
   assert.equal(f.todoGate, true);
   assert.equal(f.bell, true);
   assert.equal(f.indexGate, true);
 
-  const off = resolveFeatures({ ...base, features: { planGate: false, opsRun: false, opsWrite: false, structGate: false, replyCheck: false, todoGate: false, bell: false, indexGate: false } });
+  const off = resolveFeatures({ ...base, features: { planGate: false, structGate: false, replyCheck: false, todoGate: false, bell: false, indexGate: false } });
   assert.equal(off.planGate, false);
-  assert.equal(off.opsRun, false);
-  assert.equal(off.opsWrite, false);
   assert.equal(off.structGate, false);
   assert.equal(off.replyCheck, false);
   assert.equal(off.todoGate, false);
@@ -109,13 +109,10 @@ test("features 表：默认继承旧布尔键，features 里的 false 可关掉"
 });
 
 test("features 表：true 也不能打开没配置的功能（只能减不加）", () => {
-  const f = resolveFeatures({ features: { planGate: true, opsRun: true, statusLine: true, versionWarn: true, statusTool: true, opsWrite: true } });
+  const f = resolveFeatures({ features: { planGate: true, statusLine: true, versionWarn: true } });
   assert.equal(f.planGate, false);
-  assert.equal(f.opsRun, false);
   assert.equal(f.statusLine, false);
   assert.equal(f.versionWarn, false);
-  assert.equal(f.statusTool, false);
-  assert.equal(f.opsWrite, false);
   assert.equal(f.structGate, false);
   assert.equal(f.replyCheck, false);
   assert.equal(f.todoGate, false);
@@ -141,19 +138,16 @@ test("功能分区：conventions 组关掉整组，其它组不受影响", () =>
   const off = resolveFeatures({ ...base, features: { conventions: false } });
   for (const k of FEATURE_GROUPS.conventions) assert.equal(off[k], false, k);
   assert.equal(off.statusLine, true);
-  assert.equal(off.opsRun, true);
-  const off2 = resolveFeatures({ ...base, features: { execTools: false } });
-  assert.equal(off2.opsRun, false);
-  assert.equal(off2.opsWrite, false);
-  assert.equal(off2.bell, true);
+  assert.deepEqual(FEATURE_GROUPS.observability, ["statusLine", "maintHint", "signals", "versionWarn"]);
+  assert.equal("execTools" in FEATURE_GROUPS, false);
+  assert.equal(off.versionWarn, true);
 });
 
 test("功能分区：组名写 true 不能打开没配置的组，未知组忽略", () => {
-  const f = resolveFeatures({ features: { conventions: true, observability: true, execTools: true, nope: false } });
+  const f = resolveFeatures({ features: { conventions: true, observability: true, nope: false } });
   assert.equal(f.bell, true); // bell 默认开
   assert.equal(f.planGate, false); // 没配置就还是 off
   assert.equal(f.statusLine, false);
-  assert.equal(f.opsRun, false);
 });
 test("B 方案：只配 writeWhitelist 也能开裸写门", () => {
   const f = resolveFeatures({ writeWhitelist: ["D:\\x\\a.json"], writeTool: true });

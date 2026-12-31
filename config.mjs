@@ -18,15 +18,15 @@ export function mergeExternalConfig(yamlConfig, fileConfig) {
 
 /**
  * 功能开关表（2026-11-21，A 方案）：把散在配置里的布尔开关收拢成一张表。
- * 语义**只能减不能加**：某功能必须先在配置里配好（如 `status: true`、`narrowTool: true`），
+ * 语义**只能减不能加**：某功能必须先在配置里配好（如 `status: true`），
  * `features: { x: false }` 才能把它关掉；单独 `features: { x: true }` 不会凭空打开没配置的功能。
  * 未知键忽略，`features` 不是对象时当没写。
+ * 2027-01-01：ops_run / ops_status 与 ops_write 改由 ops-run / ops-write 组件行控制，不再列入这里。
  */
-/** 功能分区（2026-11-22）：三组子系统，可按组一次关掉。 */
+/** 功能分区（2026-11-22）：两组子系统，可按组一次关掉。 */
 export const FEATURE_GROUPS = {
   conventions: ["bell", "indexGate", "todoGate", "structGate", "replyCheck", "planGate", "rawWriteGate", "bareCommandGate"],
-  observability: ["statusLine", "maintHint", "signals", "versionWarn", "statusTool"],
-  execTools: ["opsRun", "opsWrite"],
+  observability: ["statusLine", "maintHint", "signals", "versionWarn"],
 };
 export function resolveFeatures(config = {}) {
   const c = config && typeof config === "object" ? config : {};
@@ -44,15 +44,12 @@ export function resolveFeatures(config = {}) {
     maintHint: has(c.maintReport),
     signals: has(c.signalsFile),
     versionWarn: c.versionWarning === true,
-    statusTool: c.statusTool === true,
-    opsRun: c.narrowTool === true,
-    opsWrite: c.writeTool === true,
     // 2026-12-08（B）：登记进 writeWhitelist 也算开启裸写门，语义"登记=只走 ops_write"
     rawWriteGate: (Array.isArray(c.denyRawWritePaths) && c.denyRawWritePaths.length > 0) || (Array.isArray(c.writeWhitelist) && c.writeWhitelist.length > 0),
     bareCommandGate: Array.isArray(c.denyBareCommands) && c.denyBareCommands.length > 0,
   };
   const out = { ...base };
-  // 组级开关：features.{conventions|observability|execTools}=false 关掉整组（仍只能减不能加）
+  // 组级开关：features.{conventions|observability}=false 关掉整组（仍只能减不能加）
   for (const [group, keys] of Object.entries(FEATURE_GROUPS)) {
     if (raw[group] !== false) continue;
     for (const k of keys) out[k] = false;

@@ -39,7 +39,8 @@ jobs:
           node --check bell.mjs
           node --check write-gates.mjs
           node --check reply-gates.mjs
-          node --check exec-tools.mjs
+          node --check ops-run.mjs
+          node --check ops-write.mjs
           node --check observability.mjs
           node --check model-chain.mjs
           node --check client.js

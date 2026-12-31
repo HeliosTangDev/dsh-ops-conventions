@@ -1,5 +1,14 @@
 ## 未发布（2026-12-30）
 
+### 拆分：exec-tools 拆为 ops-run / ops-write（2027-01-01）
+- 起因：原 `exec-tools` 一行同时装 `ops_run`、`ops_write`、`ops_status`，页面「运行中」与行内 `narrowTool`/`writeTool` 子开关状态可能不一致。按本人确认的方案 A 拆成两行，让每一行直接对应一个工具的启停。
+- 改法：`cordis.patch.yml` / `package.json` exports/files / CI / `sync.cmd` 把 `exec-tools` 换成 `ops-run` 与 `ops-write`；新增 `ops-run.mjs`、`ops-write.mjs`，删除 `exec-tools.mjs`。`ops-run` 注册 `ops_run`（需 `narrowConfigFile`）与 `ops_status`，并保留 `ops_run` 的调用方工作区/会话授权；`ops-write` 注册 `ops_write`（需 `writeWhitelist`）。
+- 开关收口：三个执行工具只认对应组件行；移除 `features` 里的 `statusTool`/`opsRun`/`opsWrite` 与 `execTools` 组（现为 conventions、observability 两组共 12 项），旧 `narrowTool`/`writeTool`/`statusTool` 配置键不再起作用。
+- 依赖修正：`write-gates` 的裸写门只跟 `ops-write`、裸调用门只跟 `ops-run`；候选规则按 `writeWhitelist`/`narrowConfigFile` 是否配置生成，运行时按伙伴组件是否挂载启停，不再被旧 `narrowTool`/`writeTool`/`features` 键关掉。
+- 本机迁移：desktop 的 `ops-run` 行开启、`ops-write` 行保持关闭；web 两行均关闭；备份在 `D:\software\ToolsDev\_backups\bell-split-ops-20270101\`。
+- 测试：`test/components.test.mjs` 更新为 7 组件，并新增「旧开关不控制行挂载」「裸写门只跟 ops-write、裸调用门只跟 ops-run，伙伴挂载/卸载生效与闲置」断言；`test/config.test.mjs` 更新功能表断言。全量 236 项，235 通过、1 跳过（原有 --target 红门）。
+- 版本仍为 0.16.0（未发布），本次不发版、不 push。
+
 ### 新增：model-chain 设置页（2027-01-01）
 - 起因：模型链只能手改 JSON 不方便；按本人决定做插件内设置页（方案 A），只做 model-chain 这一行。
 - Host：`model-chain.mjs` 导出 `Config`（schemastery；`modelChain` / `modelChainCodes` 为 `.volatile()` 字段，`@deepseek-ai/schemastery` 加入 peerDependencies）；`index.mjs` 在事件发生时现读 `.get()`，即使初始空链也注册监听，设置页保存后无需重启插件即生效。profile 的 `model-chain` 行成为链的唯一来源，`ops-conventions*.json` 不再带 `modelChain` / `modelChainCodes`。

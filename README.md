@@ -56,11 +56,11 @@ node install.mjs /path/to/profile --link
 
 ## 配置
 
-在 profile 的 `cordis.patch.yml` 里追加（所有字段都可选，不配也能用）：
+所有字段都可选。bundle 会插入 7 个组件行，profile 用相同 `id` 覆盖某一行；推荐把下面这些键放进 `configFile` 指向的 JSON，再给每个组件行只写 `configFile`（完整 7 行示例见「组件开关」）。下面用一个示意行列出字段全集：
 
 ```yaml
-- id: dsh-ops-conventions
-  name: "dsh-ops-conventions"
+- id: dsh-ops-conventions-bell        # 示意：覆盖 bell 行；7 行 id 见下文
+  name: "dsh-ops-conventions/bell"
   config:
     enabled: true                            # 总开关：false = 保持加载但零行为（不做注入/拦截/扫描），改后重启
     skillsDir: "D:\\my-conventions"          # 你的约定目录（里面放 INDEX.md + VERSION）
@@ -85,8 +85,7 @@ node install.mjs /path/to/profile --link
     # statusTodoJson: "D:\\my-work\\todo.json"       # 读条目数用
     # hostVersionFile: "D:\\tools\\host_version.txt" # 宿主版本缓存（由你自己的脚本写）
     # asarCandidates: ["C:/apps/DSH/resources/app.asar"]
-    # 可选：只读状态工具 ops_status（agent 可直接调用查看状态），默认关闭
-    # statusTool: true
+    # 只读状态工具 ops_status 随 ops-run 组件行启用，不再单独配开关
     # memoryDir: "D:\\my-memory\\memories"           # 统计记忆库 .md 数量与最近更新时间
     # todoLastFile: "D:\\my-work\\todo_last.txt"     # 上次校验器输出（可选）
     # 可选：版本引用核对（上一条回复写了非现场版本时警告），默认关闭
@@ -104,37 +103,37 @@ node install.mjs /path/to/profile --link
     #     require: "@\\d{1,2}:\\d{2}"
     #     message: "报状态要带命令、采样时间与数据年龄"
     # replyCheckBlock: true           # 违规后本轮拒绝写类工具（连续两轮自动解除）
-    # 可选：窄工具 ops_run（只跑白名单里的脚本），默认关闭
-    # narrowTool: true
+    # 窄工具 ops_run（只跑白名单里的脚本）随 ops-run 组件行启用；这里只需配白名单
     # narrowConfigFile: "D:\\my-work\\tools-run.json"  # 白名单文件，改它不用重启
     # narrowRoot: "D:\\my-work\\tools"                 # 白名单文件没写 rootDir 时的兜底根目录
+    # writeWhitelist: ["D:\\my-work\\allowed"]        # ops-write 组件行的受控写白名单
   disabled: false
 ```
 
-### 功能分区（2026-11-22）
+### 功能分区（2026-11-22；2027-01-01 收口）
 
-15 个子系统按演进节奏分三组，可用组开关一次关掉一整组（`features` 仍是“只能减不能加”）：
+`features` 仍按“只能减不能加”管理 12 个由配置驱动的子系统，分两组，可用组开关一次关掉一整组：
 
 | 分区 | 成员 | 说明 |
 |---|---|---|
 | `conventions` | `bell` `indexGate` `todoGate` `structGate` `replyCheck` `planGate` `rawWriteGate` `bareCommandGate` | 约定注入与门禁，跟你的规则一起变 |
-| `observability` | `statusLine` `maintHint` `signals` `versionWarn` `statusTool` | 状态行 / 维护摘要 / 信号 / 版本核对 / `ops_status` |
-| `execTools` | `opsRun` `opsWrite` | 宿主侧执行（绕过会话沙箱，权限敏感） |
+| `observability` | `statusLine` `maintHint` `signals` `versionWarn` | 状态行 / 维护摘要 / 信号 / 版本核对 |
 
 ```json
 {
   "features": {
-    "execTools": false,
     "planGate": false
   }
 }
 ```
 
-上面表示：`opsRun`/`opsWrite` 整组关掉，另外单独关掉 `planGate`。组名与单项开关同级、都写在 `features` 里，不嵌套。
+上面表示单独关掉 `planGate`。组名与单项开关同级、都写在 `features` 里，不嵌套。
 
-### 组件开关（2026-12-30）
+执行工具不再进 `features`：`ops_run`/`ops_status` 归 `ops-run` 组件行，`ops_write` 归 `ops-write` 组件行，**只用插件页的组件行开关**。旧的 `narrowTool`、`writeTool`、`statusTool` 以及 `features.opsRun`/`opsWrite`/`statusTool`/`execTools` 都不再控制它们；旧配置里留着这些键不影响。
 
-包的 `cordis.patch.yml` 现在插入 6 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
+### 组件开关（2026-12-30；2027-01-01 执行工具拆成两行）
+
+包的 `cordis.patch.yml` 现在插入 7 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
 在 DSH 插件页各有一条独立记录和「运行中」开关（关掉某行 = 该组件的钩子/工具完全不注册）。
 另外还有 1 行只承载浏览器端设置页的包根行 `dsh-ops-conventions-ui`（name 为包名 `dsh-ops-conventions`，`config.enabled: false` 让 Host `apply` 直接返回，不会重复注册各组件）。
 
@@ -143,13 +142,14 @@ node install.mjs /path/to/profile --link
 | `dsh-ops-conventions-bell` | `dsh-ops-conventions/bell` | 门铃注入 + 模型交互策略注入 | `features.bell`、`bellExtra`、`bellExtraFile`、`skillsDir` |
 | `dsh-ops-conventions-write-gates` | `dsh-ops-conventions/write-gates` | 写入门禁链：INDEX 已读、待办校验器、结构门、预规划门、裸写禁区、裸调用拦截、`replyCheckBlock`、`todoReplyGate`；以及 `tools/result` 的已读/写入计数 | `enforce`、`blockedTools`、`todoFile`、`structGates`、`planGate`、`denyRawWritePaths`、`denyBareCommands`、`replyCheckBlock`、`todoReplyGate` |
 | `dsh-ops-conventions-reply-gates` | `dsh-ops-conventions/reply-gates` | 下一轮扫描上一条回复：`replyChecks`、`replyTimeCheck`；记录违规供写入门禁使用 | `replyChecks`、`replyTimeCheck`、`replyWarnFile` |
-| `dsh-ops-conventions-exec-tools` | `dsh-ops-conventions/exec-tools` | 注册 `ops_run` / `ops_write` / `ops_status` 三个工具，以及 `ops_run` 的调用方工作区/会话授权 | `narrowTool`、`narrowConfigFile`、`writeTool`、`writeWhitelist`、`statusTool` |
+| `dsh-ops-conventions-ops-run` | `dsh-ops-conventions/ops-run` | 注册 `ops_run`、`ops_status`，以及 `ops_run` 的调用方工作区/会话授权；行开启且配置 `narrowConfigFile` 时才有 `ops_run` | `narrowConfigFile`、`narrowRoot` |
+| `dsh-ops-conventions-ops-write` | `dsh-ops-conventions/ops-write` | 注册 `ops_write`；行开启且 `writeWhitelist` 非空时生效 | `writeWhitelist` |
 | `dsh-ops-conventions-observability` | `dsh-ops-conventions/observability` | 现场状态行、维护摘要、事件信号、压缩提示/阈值预警、版本引用核对、习惯收件箱采集与常驻检查刷新 | `status`、`maintReport`、`signalsFile`、`versionWarning`、`compactWarnPct` |
 | `dsh-ops-conventions-model-chain` | `dsh-ops-conventions/model-chain` | 自动换模型：新会话选链首，额度/限流类失败后按 `modelChain` 单向前进到下一项 | `modelChain`、`modelChainCodes` |
 | `dsh-ops-conventions-ui` | `dsh-ops-conventions` | 只承载浏览器端设置页（`client.js`）；Host 侧用 `enabled: false` 关掉，**开着才有 model-chain 的设置页** | （保持 bundle 自带的 `enabled: false`） |
 
 **共享核心**：配置解析/合并、规则函数、`gate-marks` 落盘、会话级标记（`Symbol.for`）、日志/信号写入都在
-`index.mjs` 里；6 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
+`index.mjs` 里；7 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
 （已注入版本、上一条回复缓存、已读标记、执行计数等）。旧的根入口 `index.mjs`（`apply = 一次全装`）保留给
 手工直接挂根入口的场景和既有测试，但 **bundle patch 不再插入旧的单行 id `dsh-ops-conventions`**（否则会重复注册）；
 新增的 `dsh-ops-conventions-ui` 只是带 `enabled: false` 的根行，Host 侧不会注册任何组件。
@@ -158,10 +158,10 @@ node install.mjs /path/to/profile --link
 profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块替换**，不是深合并。所以从旧版单行升级时，
 必须把原来那一行的配置交给每一行，二选一：
 例外：`model-chain` 行的 `modelChain` / `modelChainCodes` 是 `.volatile()` 配置字段，由该行的设置页读写（保存在该行 config 里），
-不要放进 `configFile` 指向的外置 JSON；其余 5 行不读这两个键。
+不要放进 `configFile` 指向的外置 JSON；其余 6 行不读这两个键。
 
 1. **推荐（不重复配置）**：把原先写在 profile 里 `id: dsh-ops-conventions` 行内的覆盖键（`writeWhitelist`、`blockedTools`、
-   `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 6 行
+   `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 7 行
    精简配置：
 
    ```yaml
@@ -177,8 +177,12 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
      name: "dsh-ops-conventions/reply-gates"
      config:
        configFile: "D:\\my-work\\ops-conventions.json"
-   - id: dsh-ops-conventions-exec-tools
-     name: "dsh-ops-conventions/exec-tools"
+   - id: dsh-ops-conventions-ops-run
+     name: "dsh-ops-conventions/ops-run"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-ops-write
+     name: "dsh-ops-conventions/ops-write"
      config:
        configFile: "D:\\my-work\\ops-conventions.json"
    - id: dsh-ops-conventions-observability
@@ -191,16 +195,16 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
        configFile: "D:\\my-work\\ops-conventions.json"
    ```
 
-2. **最少改动**：把旧行的 6 处整块复制成 6 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
+2. **最少改动**：把旧行的配置整块复制成 7 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
    `- id: dsh-ops-conventions` 行：新 patch 里没有这个 id，旧行既不会生效，也容易误以为还在配置。
 
-6 行的 `config` 应保持一致（同一份配置；`model-chain` 的 volatile 字段由它自己的设置页维护）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
+7 行的 `config` 应保持一致（同一份配置；`model-chain` 的 volatile 字段由它自己的设置页维护）；执行工具只用对应组件行开关，其余功能用行开关或 `features`；不要只改其中一行的 `config`，
 否则各组件对同一开关的理解会不一致。
 
-**组件间依赖按运行时挂载判定**：`write-gates` 的裸写禁区/裸调用拦截依赖 `exec-tools` 提供受控通道，
+**组件间依赖按运行时挂载判定**：`write-gates` 的裸写禁区只跟 `ops-write`（需要 `writeWhitelist`）、裸调用拦截只跟 `ops-run`（需要 `narrowConfigFile`），
 `replyCheckBlock` 依赖 `reply-gates` 产出违规记录；伙伴组件没挂载时这些门自动闲置（不会把人锁死），
-伙伴挂载后自动生效，卸载后再次闲置。`ops_run` 的调用方授权跟着 `exec-tools` 走，关掉 `write-gates` 不会削弱它。
-`features` 组开关与单项开关语义不变；`features.bell=false` 现在只关门铃本身，不再连带跳过同一轮的状态/维护/回复检查。
+伙伴挂载后自动生效，卸载后再次闲置。`ops_run` 的调用方授权跟着 `ops-run` 走，关掉 `write-gates` 不会削弱它。
+三个执行工具只认对应组件行：旧 `narrowTool`/`writeTool`/`statusTool` 与 `features` 里的旧执行工具键都不再是第二套开关。`features` 其余组开关与单项开关语义不变；`features.bell=false` 现在只关门铃本身，不再连带跳过同一轮的状态/维护/回复检查。
 
 ### 自动换模型：模型优先级链（`model-chain`，2027-01-01）
 
@@ -228,9 +232,9 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
 
 - 链条目缺 provider/model 会被丢弃；整个链为空时组件不换模型（监听器照常注册，等设置页填入后立即按新链生效）。`modelChainCodes` 默认不在设置页里显示；要改触发码，编辑该行 YAML 后关开组件或重启宿主。手动改 profile 的 YAML 也需要重载才生效。
 
-### 窄工具（`ops_run`，默认关闭）
+### 窄工具（`ops_run`，归 `ops-run` 组件行）
 
-只解决一件事：让 agent 在**不放开任意执行**的前提下，跑你指定的那几个脚本。
+只解决一件事：让 agent 在**不放开任意执行**的前提下，跑你指定的那几个脚本。`ops-run` 组件行开启且配置 `narrowConfigFile` 时注册；`ops_status` 同属这一行。
 
 - 调用方只能给 `id` 和参数；**路径、cwd、解释器全部来自白名单文件**，不接受任意 path/args/cwd。
 - 参数必须逐项命中该条目的 `allowedArgs`（字面量白名单，不做通配）；未知 id / 未授权参数直接拒。

@@ -5,7 +5,7 @@
 //   · 参数白名单是字面量集合（allowedArgs），未知参数一律拒；不做通配、不做前缀匹配。
 //   · 执行永远 `shell: false`，有超时与输出上限，每次调用写一行审计。
 //   · 本模块是纯逻辑 + 单一执行入口：不读 DSH 宿主状态、不碰 fs 以外的全局。
-// 上层（index.mjs）只在 config.narrowTool === true 时注册 ops_run 并使用本模块。
+// 上层（index.mjs）只在 ops-run 组件挂载且配置了 narrowConfigFile 时注册 ops_run 并使用本模块。
 import { spawn } from "node:child_process";
 
 export const NARROW_LIMITS = {
