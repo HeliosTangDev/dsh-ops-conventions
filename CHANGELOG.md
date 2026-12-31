@@ -1,5 +1,12 @@
 ## 未发布（2026-12-30）
 
+### 新增：自动换模型组件（model-chain，2027-01-01）
+- 背景：模型调用优先级链（默认第一项、额度/限流类失败后自动换下一个）按本人决定做进本插件，成为第 6 个可独立开关的组件，不另起插件。
+- 改法：新增 `model-chain.mjs` 入口与 `dsh-ops-conventions-model-chain` 行（`cordis.patch.yml`、`package.json` 的 exports/files、CI 语法检查、`sync.cmd` 同步清单）；纯函数 `normalizeModelChain` / `nextModelInChain` / `normalizeModelChainCodes` / `isModelChainError` 放 `rule.mjs`；`index.mjs` 仅在该组件挂载时注册 `agent/created` 与 `agent/request-finish`。
+- 行为：`agent/created` 且 `source === "startup"`、非子代理会话时选 `modelChain[0]`；失败（默认 `QUOTA` / `ACCOUNT_QUOTA` / `RATE_LIMIT`，可用 `modelChainCodes` 改）时先 `await next()`，下游不重试才从当前完整选择（provider/model/reasoningEffort）在链中的位置取下一项并 `agent.model.select()`。最后一项、链外模型不换；`AUTH`、`CONTEXT_WINDOW_EXCEEDED` 默认不触发；链为空时组件休眠。
+- 边界：`select()` 从下一个尚未准备的步骤生效，当前失败请求不重发（本轮仍报错结束，下一条消息换新模型）；`RATE_LIMIT` 会先由 `dsh-llm-retry` 按策略重试，耗尽后本组件才切。
+- 测试：新增 `test/model-chain.test.mjs` 3 例（纯函数先 RED 后 GREEN）；`test/components.test.mjs` 增 model-chain 组件行为用例并更新为 6 组件契约；README 增「自动换模型：模型优先级链」节。
+
 ### 拆分：单包拆成 5 个可独立开关的组件（门铃 / 写入门禁 / 回复门 / 窄工具 / 观测）
 - 起因：此前 `dsh-ops-conventions` 整包一个 `apply`，插件页只有一条开关；想单关门铃/单关窄工具做不到。
 - 改法：`cordis.patch.yml` 改为插入 5 行同包子路径组件：`dsh-ops-conventions/bell`、`write-gates`、`reply-gates`、`exec-tools`、`observability`

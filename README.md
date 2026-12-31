@@ -134,7 +134,7 @@ node install.mjs /path/to/profile --link
 
 ### 组件开关（2026-12-30）
 
-包的 `cordis.patch.yml` 现在插入 5 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
+包的 `cordis.patch.yml` 现在插入 6 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
 在 DSH 插件页各有一条独立记录和「运行中」开关（关掉某行 = 该组件的钩子/工具完全不注册）。
 
 | 组件 id | 行 name（包子路径） | 负责 | 关键配置 |
@@ -144,9 +144,10 @@ node install.mjs /path/to/profile --link
 | `dsh-ops-conventions-reply-gates` | `dsh-ops-conventions/reply-gates` | 下一轮扫描上一条回复：`replyChecks`、`replyTimeCheck`；记录违规供写入门禁使用 | `replyChecks`、`replyTimeCheck`、`replyWarnFile` |
 | `dsh-ops-conventions-exec-tools` | `dsh-ops-conventions/exec-tools` | 注册 `ops_run` / `ops_write` / `ops_status` 三个工具，以及 `ops_run` 的调用方工作区/会话授权 | `narrowTool`、`narrowConfigFile`、`writeTool`、`writeWhitelist`、`statusTool` |
 | `dsh-ops-conventions-observability` | `dsh-ops-conventions/observability` | 现场状态行、维护摘要、事件信号、压缩提示/阈值预警、版本引用核对、习惯收件箱采集与常驻检查刷新 | `status`、`maintReport`、`signalsFile`、`versionWarning`、`compactWarnPct` |
+| `dsh-ops-conventions-model-chain` | `dsh-ops-conventions/model-chain` | 自动换模型：新会话选链首，额度/限流类失败后按 `modelChain` 单向前进到下一项 | `modelChain`、`modelChainCodes` |
 
 **共享核心**：配置解析/合并、规则函数、`gate-marks` 落盘、会话级标记（`Symbol.for`）、日志/信号写入都在
-`index.mjs` 里；5 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
+`index.mjs` 里；6 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
 （已注入版本、上一条回复缓存、已读标记、执行计数等）。旧的根入口 `index.mjs`（`apply = 一次全装`）保留给
 手工直接挂根入口的场景和既有测试，但 **bundle patch 不再插入它**（否则会重复注册）。
 
@@ -155,7 +156,7 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
 必须把原来那一行的配置交给每一行，二选一：
 
 1. **推荐（不重复配置）**：把原先写在 profile 里 `id: dsh-ops-conventions` 行内的覆盖键（`writeWhitelist`、`blockedTools`、
-   `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 5 行
+   `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 6 行
    精简配置：
 
    ```yaml
@@ -179,18 +180,47 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
      name: "dsh-ops-conventions/observability"
      config:
        configFile: "D:\\my-work\\ops-conventions.json"
+   - id: dsh-ops-conventions-model-chain
+     name: "dsh-ops-conventions/model-chain"
+     config:
+       configFile: "D:\\my-work\\ops-conventions.json"
    ```
 
-2. **最少改动**：把旧行的 5 处整块复制成 5 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
+2. **最少改动**：把旧行的 6 处整块复制成 6 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
    `- id: dsh-ops-conventions` 行：新 patch 里没有这个 id，旧行既不会生效，也容易误以为还在配置。
 
-5 行的 `config` 应保持一致（同一份配置）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
+6 行的 `config` 应保持一致（同一份配置）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
 否则各组件对同一开关的理解会不一致。
 
 **组件间依赖按运行时挂载判定**：`write-gates` 的裸写禁区/裸调用拦截依赖 `exec-tools` 提供受控通道，
 `replyCheckBlock` 依赖 `reply-gates` 产出违规记录；伙伴组件没挂载时这些门自动闲置（不会把人锁死），
 伙伴挂载后自动生效，卸载后再次闲置。`ops_run` 的调用方授权跟着 `exec-tools` 走，关掉 `write-gates` 不会削弱它。
 `features` 组开关与单项开关语义不变；`features.bell=false` 现在只关门铃本身，不再连带跳过同一轮的状态/维护/回复检查。
+
+### 自动换模型：模型优先级链（`model-chain`，2027-01-01）
+
+组件 `model-chain` 解决「一个模型额度用完（或被限流）后还要手动切模型」：在配置里写一条有序的模型链，插件负责按链换。
+
+- **配置 `modelChain`**：有序数组，每项 `{ "provider": "...", "model": "...", "reasoningEffort": "high" }`；`reasoningEffort` 可省略（省略 = Auto / 适配器默认）。当前选择按 provider + model + 完整档位匹配；省略档位只匹配省略档位的链项。
+- **新会话**：宿主 `agent/created` 的 `source: "startup"` 且不是子代理会话时，选链第一项；恢复会话保留已有选择，子代理不动。在新会话里手动选模型会覆盖它。宿主默认模型（`agent-default-model`）只在本组件关闭/链为空时决定新会话用哪个。
+- **失败触发**：默认只认 `QUOTA`、`ACCOUNT_QUOTA`、`RATE_LIMIT`（可用 `modelChainCodes` 覆盖，例如加 `SERVER`、`NO_ADAPTER`）。`AUTH`、`CONTEXT_WINDOW_EXCEEDED` 等默认不触发。
+- **生效时机**：`agent.model.select()` 只对下一个尚未准备的步骤生效，**当前失败请求不会重发**；本轮仍报告失败，下一条消息才用新模型。这是当前 DSH 钩子的限制，不是自动重试。
+- **单向前进**：从当前完整选择在链中的位置取下一项；已是最后一项或当前不在链中时不换（日志 `model-chain: no next (...)`）。不回头、不轮询。
+- **与 `dsh-llm-retry` 的配合**：本组件先 `await next()`，下游决定重试时原样返回；`RATE_LIMIT` 这类可重试错误先由重试插件按策略重试，重试耗尽/不重试后本组件才切下一项；`QUOTA` / `ACCOUNT_QUOTA` 默认不重试，直接切。
+- **配置示例**（放在该行 `configFile` 指向的 JSON）：
+
+  ```json
+  {
+    "modelChain": [
+      { "provider": "provider-a", "model": "model-a", "reasoningEffort": "high" },
+      { "provider": "provider-b", "model": "model-b" },
+      { "provider": "provider-c", "model": "model-c", "reasoningEffort": "low" }
+    ],
+    "modelChainCodes": ["QUOTA", "ACCOUNT_QUOTA", "RATE_LIMIT"]
+  }
+  ```
+
+- 链条目缺 provider/model 会被丢弃；整个链为空时组件休眠（记日志 `model-chain: chain empty or invalid (component idle)`），不影响其他组件。改链/改触发码后需关开该组件或重启宿主重新读取配置。
 
 ### 窄工具（`ops_run`，默认关闭）
 

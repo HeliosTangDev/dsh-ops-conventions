@@ -1579,3 +1579,63 @@ export function preserveWriteEol(content, previousContent) {
   if (!prev.includes("\r\n")) return text;
   return text.replace(/\r\n/g, "\n").replace(/\n/g, "\r\n");
 }
+
+/**
+ * 自动换模型（模型优先级链，2027-01-01）：链写在插件配置 modelChain 里，
+ * 每一项是完整选择 { provider, model, reasoningEffort? }（省略 effort = Auto）。
+ * 失败时按当前完整选择在链中的位置取下一项；匹配不上或已到最后一项就不换。
+ */
+export const MODEL_CHAIN_DEFAULT_CODES = Object.freeze(["QUOTA", "ACCOUNT_QUOTA", "RATE_LIMIT"]);
+
+export function normalizeModelChain(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const provider = typeof item.provider === "string" ? item.provider.trim() : "";
+    const model = typeof item.model === "string" ? item.model.trim() : "";
+    if (!provider || !model) continue;
+    const sel = { provider, model };
+    if (typeof item.reasoningEffort === "string" && item.reasoningEffort.trim()) {
+      sel.reasoningEffort = item.reasoningEffort.trim();
+    }
+    out.push(sel);
+  }
+  return out;
+}
+
+function sameModelChainSelection(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.provider === b.provider &&
+    a.model === b.model &&
+    String(a.reasoningEffort ?? "") === String(b.reasoningEffort ?? "")
+  );
+}
+
+export function nextModelInChain(chain, current) {
+  const list = normalizeModelChain(chain);
+  if (!current || !list.length) return null;
+  const idx = list.findIndex((s) => sameModelChainSelection(s, current));
+  if (idx < 0 || idx >= list.length - 1) return null;
+  return { ...list[idx + 1] };
+}
+
+export function normalizeModelChainCodes(raw) {
+  if (!Array.isArray(raw)) return [...MODEL_CHAIN_DEFAULT_CODES];
+  const out = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const code = item.trim().toUpperCase();
+    if (code && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+export function isModelChainError(reason, codes = MODEL_CHAIN_DEFAULT_CODES) {
+  if (!reason || reason.kind !== "error") return false;
+  const code = String(reason.failure?.code ?? "").trim().toUpperCase();
+  if (!code) return false;
+  const list = Array.isArray(codes) ? codes : MODEL_CHAIN_DEFAULT_CODES;
+  return list.includes(code);
+}

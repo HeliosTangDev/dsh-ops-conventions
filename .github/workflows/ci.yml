@@ -41,6 +41,7 @@ jobs:
           node --check reply-gates.mjs
           node --check exec-tools.mjs
           node --check observability.mjs
+          node --check model-chain.mjs
           node --check rule.mjs
           node --check install.mjs
 
@@ -51,3 +52,4 @@ jobs:
           set -e
           ls -la test
           node test/rule.test.mjs
+          node test/model-chain.test.mjs

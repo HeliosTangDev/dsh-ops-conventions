@@ -75,16 +75,20 @@ import {
   sameSessionId,
   parseModelStrategies,
   pickModelStrategy,
+  normalizeModelChain,
+  normalizeModelChainCodes,
+  nextModelInChain,
+  isModelChainError,
 } from "./rule.mjs";
 
 export const name = "dsh-ops-conventions";
 export const inject = ["agents", "tools"];
 
-// 组件拆分（2026-12-30）：同一个包按子路径导出 5 个可独立开关的入口
-// （bell / write-gates / reply-gates / exec-tools / observability）；
+// 组件拆分（2026-12-30，2027-01-01 加 model-chain）：同一个包按子路径导出 6 个可独立开关的入口
+// （bell / write-gates / reply-gates / exec-tools / observability / model-chain）；
 // 本文件既是共享核心（配置解析、共享状态、全部注册逻辑），也是旧的「一次全装」根入口。
-// 根入口 apply() 等价于把 5 个组件同时挂载，供既有测试与手工直接挂根入口的场景继续使用。
-export const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability"];
+// 根入口 apply() 等价于把 6 个组件同时挂载，供既有测试与手工直接挂根入口的场景继续使用。
+export const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability", "model-chain"];
 
 // 跨组件共享的运行时状态：同一套部署（以 logFile 为键）内的多个组件入口
 // 会各自调用 applyComponent，但必须看到同一份会话标记/缓存/延迟注入状态。
@@ -171,6 +175,7 @@ export function applyComponent(ctx, config = {}, component = "all") {
   const runReplyGates = has("reply-gates");
   const runExecTools = has("exec-tools");
   const runObservability = has("observability");
+  const runModelChain = has("model-chain");
   // B 方案（2026-11-20）：配置外置——路径类键放插件自己的 JSON，YAML 只留开关。
   // YAML 显式键优先；文件读不到/解析失败则完全按 YAML 跑（fail-open，行为不变）。
   const external = readExternalConfig(config, readJsonFile);
@@ -626,6 +631,61 @@ export function applyComponent(ctx, config = {}, component = "all") {
   // 待办段核对只查回合最终回复，中间进度句不必带 ## 待办（否则每条进度都被硬拦、被迫重复两段）。
   const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
   const REPLY_TIME_BLOCKED = Symbol.for("dsh.opsConventions.replyTimeBlocked");
+
+  // 自动换模型（model-chain，2027-01-01）：模型优先级链在配置 modelChain（provider/model/reasoningEffort）。
+  // - 新会话（agent/created 的 source=startup，且非子会话）选链首，手动再选会覆盖它；恢复会话不动。
+  // - 失败后先 await next() 让 dsh-llm-retry 等下游先决策；下游不重试且是额度/限流错误时才切下一项。
+  // - agent.model.select() 从下一个尚未准备的步骤生效，本轮仍以失败结束，不假装能热重发。
+  if (runModelChain) {
+    const modelChain = normalizeModelChain(config.modelChain);
+    const modelChainCodes = normalizeModelChainCodes(config.modelChainCodes);
+    const selLabel = (s) =>
+      `${s.provider}/${s.model}${s.reasoningEffort ? "@" + s.reasoningEffort : ""}`;
+    const isSubagentAgent = (agent) => String(agent?.session?.header?.origin ?? "") === "subagent";
+    if (!modelChain.length) {
+      log("model-chain: chain empty or invalid (component idle)");
+    } else {
+      log(
+        `model-chain: loaded entries=${modelChain.length} codes=${modelChainCodes.join(",") || "-"} first=${selLabel(modelChain[0])}`,
+      );
+      ctx.on("agent/created", (payload = {}) => {
+        try {
+          const { agent, source } = payload;
+          if (source !== "startup") return;
+          if (isSubagentAgent(agent)) return;
+          if (typeof agent?.model?.select !== "function") return;
+          const first = modelChain[0];
+          agent.model.select({ ...first });
+          log(`model-chain: new session select ${selLabel(first)} session=${agent?.id ?? "?"}`);
+        } catch (e) {
+          log(`model-chain: new session select error: ${e?.message ?? String(e)}`);
+        }
+      });
+      ctx.on("agent/request-finish", async (payload, next) => {
+        const action = await next();
+        try {
+          if (action?.kind === "retry") return action;
+          if (!payload || !isModelChainError(payload.reason, modelChainCodes)) return action;
+          const agent = payload.agent;
+          if (isSubagentAgent(agent)) return action;
+          const cur = typeof agent?.model?.current === "function" ? agent.model.current() : null;
+          const nextSel = nextModelInChain(modelChain, cur);
+          if (!cur || !nextSel) {
+            if (cur) log(`model-chain: no next (${selLabel(cur)})`);
+            return action;
+          }
+          agent.model.select({ ...nextSel });
+          log(
+            `model-chain: switch ${payload.reason?.failure?.code ?? "?"} session=${agent?.id ?? "?"} ${selLabel(cur)} -> ${selLabel(nextSel)}`,
+          );
+          return action;
+        } catch (e) {
+          log(`model-chain: switch error: ${e?.message ?? String(e)}`);
+          return action;
+        }
+      });
+    }
+  }
 
   // 在回复产生时缓存最后一条 assistant 文本（pre-step 的 messages 里看不到 assistant，
   // 这里用 session/event 抓，供下一轮版本核对使用）。

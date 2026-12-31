@@ -1,8 +1,8 @@
 // 组件拆分契约与隔离测试（2026-12-30）：
-//  - cordis.patch.yml 恰好 5 行组件（同包子路径 name），package.json exports/files 齐全；
-//  - 5 个入口各自可独立导入、只注册自己的钩子，单独加载不会带上别组的注入/门禁/工具；
+//  - cordis.patch.yml 恰好 6 行组件（同包子路径 name），package.json exports/files 齐全；
+//  - 6 个入口各自可独立导入、只注册自己的钩子，单独加载不会带上别组的注入/门禁/工具；
 //  - 跨组件依赖（裸写门/裸调用门→exec-tools，replyCheckBlock→reply-gates）按运行时是否挂载判定；
-//  - 5 个组件分别挂在独立 ctx 上时，合起来与旧的「一次全装」入口行为一致。
+//  - 6 个组件分别挂在独立 ctx 上时，合起来与旧的「一次全装」入口行为一致。
 import test from "node:test";
 import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability"];
+const COMPONENTS = ["bell", "write-gates", "reply-gates", "exec-tools", "observability", "model-chain"];
 const COMPONENT_IDS = COMPONENTS.map((c) => `dsh-ops-conventions-${c}`);
 const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
 
@@ -129,7 +129,7 @@ function hasText(result, text) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("组件契约：cordis.patch.yml 恰好 5 行组件（id + 子路径 name），exports/files 齐全", async () => {
+test("组件契约：cordis.patch.yml 恰好 6 行组件（id + 子路径 name），exports/files 齐全", async () => {
   const patch = readFileSync(join(root, "cordis.patch.yml"), "utf8");
   const ids = [...patch.matchAll(/^\s*-\s*id:\s*(\S+)\s*$/gm)].map((m) => m[1]);
   const names = [...patch.matchAll(/^\s*name:\s*['"]?([^'"\s]+)['"]?\s*$/gm)].map((m) => m[1]);
@@ -247,6 +247,85 @@ test("组件隔离：每个入口只注册自己的钩子，单独加载不会�
   }
 });
 
+test("model-chain 组件：额度失败按链前进、重试优先、链外与末尾不动、新会话启动选首项", async () => {
+  const rt = await loadRuntime();
+  const chain = [
+    { provider: "minimax-cn", model: "DeepSeek-Flash", reasoningEffort: "high" },
+    { provider: "deepseek-official", model: "deepseek-flash", reasoningEffort: "high" },
+    { provider: "deepseek-official", model: "deepseek-v4-pro" },
+  ];
+  const m = mount(rt, "model-chain", { logFile: join(rt.dir, "mc.log"), modelChain: chain });
+  assert.equal(m.tools.size, 0, "model-chain 不应注册工具");
+  assert.ok(m.handlers.has("agent/request-finish"), "model-chain 监听失败结果");
+  assert.ok(m.handlers.has("agent/created"), "model-chain 监听新会话");
+  assert.ok(!hasText(await enterTurn([m], { id: "mc-plain" }, "你好"), "操作约定"), "model-chain 不注入门铃");
+
+  const makeAgent = (selection, origin) => {
+    const picked = [];
+    const agent = {
+      id: "mc-agent",
+      session: { id: "mc-session", header: origin ? { origin } : {} },
+      model: {
+        current: () => selection,
+        select: (next) => {
+          picked.push(next);
+          selection = next;
+        },
+      },
+    };
+    agent.picked = picked;
+    return agent;
+  };
+  const rf = execList([m], "agent/request-finish");
+  const call = (agent, code, base = async () => undefined) =>
+    dispatch(rf, { agent, reason: { kind: "error", failure: { code } }, turn: 1, step: 1 }, base);
+
+  let a = makeAgent(chain[0]);
+  assert.equal(await call(a, "QUOTA"), undefined, "换完仍让本轮以失败结束（返回下游结果）");
+  assert.deepEqual(a.picked, [chain[1]], "链首失败切到第二项");
+  a = makeAgent(chain[1]);
+  await call(a, "ACCOUNT_QUOTA");
+  assert.deepEqual(a.picked, [chain[2]], "第二项失败切到第三项");
+  a = makeAgent(chain[2]);
+  await call(a, "QUOTA");
+  assert.deepEqual(a.picked, [], "最后一项失败不再切");
+  a = makeAgent({ provider: "other", model: "x" });
+  await call(a, "QUOTA");
+  assert.deepEqual(a.picked, [], "链外模型不干预");
+  a = makeAgent(chain[0]);
+  await call(a, "AUTH");
+  assert.deepEqual(a.picked, [], "AUTH 不触发切换");
+
+  a = makeAgent(chain[0]);
+  const retry = { kind: "retry" };
+  const got = await call(a, "RATE_LIMIT", async () => retry);
+  assert.equal(got, retry, "下游决定重试时原样返回");
+  assert.deepEqual(a.picked, [], "下游重试时不提前换模型");
+  a = makeAgent(chain[0]);
+  await call(a, "RATE_LIMIT");
+  assert.deepEqual(a.picked, [chain[1]], "下游不再重试时限流才切下一项");
+
+  const created = m.handlers.get("agent/created")[0].fn;
+  a = makeAgent({ provider: "other", model: "default" });
+  await created({ agent: a, source: "startup" });
+  assert.deepEqual(a.picked, [chain[0]], "新会话启动选链首");
+  a = makeAgent(chain[2]);
+  await created({ agent: a, source: "resume" });
+  assert.deepEqual(a.picked, [], "恢复会话保留已有选择");
+  a = makeAgent({ provider: "other", model: "default" }, "subagent");
+  await created({ agent: a, source: "startup" });
+  assert.deepEqual(a.picked, [], "子会话不被主对话模型链接管");
+
+  const empty = mount(rt, "model-chain", { logFile: join(rt.dir, "mc-empty.log"), modelChain: [] });
+  a = makeAgent(chain[0]);
+  await dispatch(
+    execList([empty], "agent/request-finish"),
+    { agent: a, reason: { kind: "error", failure: { code: "QUOTA" } }, turn: 1, step: 1 },
+    async () => undefined,
+  );
+  assert.deepEqual(a.picked, [], "空链时组件休眠");
+});
+
 test("依赖隔离：write-gates 单独加载时裸写门/回复门闲置；伙伴挂载后生效、卸载后再闲置", async () => {
   const rt = await loadRuntime();
   const cfg = {
@@ -290,7 +369,7 @@ test("依赖隔离：write-gates 单独加载时裸写门/回复门闲置；伙�
   assert.equal((await tryTool([wg, rg], s, "write", { file_path: allow })).kind, "allow", "exec-tools 卸载后裸写门应闲置");
 });
 
-test("5 个组件分别挂载（独立 ctx）合起来等价于旧的单入口全量行为", async () => {
+test("6 个组件分别挂载（独立 ctx）合起来等价于旧的单入口全量行为", async () => {
   const rt = await loadRuntime();
   const report = join(rt.dir, "MAINT-all.md");
   writeFileSync(report, "# r\n\n## Issues\n- broken all\n", "utf8");
@@ -316,7 +395,7 @@ test("5 个组件分别挂载（独立 ctx）合起来等价于旧的单入口�
   const r1 = await enterTurn(mounts, s, "你好");
   assert.ok(hasText(r1, "操作约定"), "门铃注入一次");
   assert.ok(hasText(r1, "维护报告"), "维护摘要");
-  assert.equal((JSON.stringify(r1.messages).match(/\[操作约定/g) || []).length, 1, "5 个 pre-step 监听不能各注入一次门铃");
+  assert.equal((JSON.stringify(r1.messages).match(/\[操作约定/g) || []).length, 1, "多个 pre-step 监听不能各注入一次门铃");
   const r1b = await enterTurn(mounts, s, "再聊");
   assert.ok(!hasText(r1b, "操作约定"), "同版本第二轮不再重复注入");
 
