@@ -23,6 +23,27 @@ async function loadRuntime() {
     // 宿主包桩：@deepseek-ai/dsh-llm 与 @deepseek-ai/dsh-tools 在仓库里不可解析，按 guard.test 的做法重写到桩。
     writeFileSync(join(dir, "stub-llm.mjs"), "export function createUserMessage(p){ return { role: 'user', ...p }; }\n", "utf8");
     writeFileSync(join(dir, "stub-tools.mjs"), "export function defineTool(t){ return t; }\n", "utf8");
+    writeFileSync(
+      join(dir, "stub-schemastery.mjs"),
+      [
+        "const field = (kind) => {",
+        "  const f = (v) => v;",
+        "  f.kind = kind;",
+        "  f.default = (d) => { f.defaultValue = d; return f; };",
+        "  f.required = () => { f.requiredFlag = true; return f; };",
+        "  f.volatile = () => { f.volatileFlag = true; return f; };",
+        "  f.description = () => f;",
+        "  return f;",
+        "};",
+        "export default {",
+        "  object: (dict) => ({ kind: 'object', dict }),",
+        "  array: (item) => { const f = field('array'); f.item = item; return f; },",
+        "  string: () => field('string'),",
+        "};",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
     const ruleHref = pathToFileURL(join(root, "rule.mjs")).href;
     const configHref = pathToFileURL(join(root, "config.mjs")).href;
     const code = readFileSync(join(root, "index.mjs"), "utf8")
@@ -38,7 +59,11 @@ async function loadRuntime() {
     writeFileSync(join(skills, "VERSION"), "17\n", "utf8");
     const mods = {};
     for (const c of COMPONENTS) {
-      copyFileSync(join(root, `${c}.mjs`), join(dir, `${c}.mjs`));
+      const componentCode = readFileSync(join(root, `${c}.mjs`), "utf8").replace(
+        'from "@deepseek-ai/schemastery"',
+        'from "./stub-schemastery.mjs"',
+      );
+      writeFileSync(join(dir, `${c}.mjs`), componentCode, "utf8");
       mods[c] = await import(pathToFileURL(join(dir, `${c}.mjs`)).href);
     }
     return { dir, mods, skills, indexPath: join(skills, "INDEX.md") };
@@ -129,16 +154,32 @@ function hasText(result, text) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("组件契约：cordis.patch.yml 恰好 6 行组件（id + 子路径 name），exports/files 齐全", async () => {
+test("组件契约：cordis.patch.yml 恰有 6 个组件行 + 1 个只承载客户端的根行，exports/files 齐全", async () => {
   const patch = readFileSync(join(root, "cordis.patch.yml"), "utf8");
   const ids = [...patch.matchAll(/^\s*-\s*id:\s*(\S+)\s*$/gm)].map((m) => m[1]);
   const names = [...patch.matchAll(/^\s*name:\s*['"]?([^'"\s]+)['"]?\s*$/gm)].map((m) => m[1]);
-  assert.deepEqual(ids, COMPONENT_IDS);
-  assert.deepEqual(names, COMPONENTS.map((c) => `dsh-ops-conventions/${c}`));
+  const UI_ID = "dsh-ops-conventions-ui";
+  assert.deepEqual(ids, [...COMPONENT_IDS, UI_ID]);
+  assert.deepEqual(names, [...COMPONENTS.map((c) => `dsh-ops-conventions/${c}`), "dsh-ops-conventions"]);
   assert.ok(!ids.includes("dsh-ops-conventions"), "旧的单行入口不能再出现在 patch 里（否则整包会重复注册）");
+  const uiBlock = patch.slice(patch.indexOf(`- id: ${UI_ID}`));
+  assert.match(uiBlock, /name:\s*['"]dsh-ops-conventions['"]/);
+  assert.match(uiBlock, /config:\s*\n\s*enabled:\s*false/, "UI 承载行默认必须关闭 Host 入口，避免整包重复注册");
 
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   assert.equal(pkg.exports["."], "./index.mjs");
+  assert.equal(pkg.exports["./client"], "./client.js");
+  assert.ok(pkg.files.includes("client.js"));
+  assert.equal(pkg.dsh?.client?.platform, "web");
+  for (const dep of [
+    "@deepseek-ai/dsh-client-ui-settings",
+    "@deepseek-ai/dsh-client-ui-model-selection",
+    "@deepseek-ai/dsh-client-ui-slots",
+    "@deepseek-ai/dsh-client-ui-plugin-manager",
+  ]) {
+    assert.ok(pkg.dsh?.client?.inject?.includes(dep), `dsh.client.inject 缺 ${dep}`);
+  }
+  assert.ok(pkg.peerDependencies?.["@deepseek-ai/schemastery"], "Host 端 Config schema 使用的 schemastery 需声明为 peer");
   for (const c of COMPONENTS) {
     assert.equal(pkg.exports[`./${c}`], `./${c}.mjs`, `exports 缺 ./${c}`);
     assert.ok(pkg.files.includes(`${c}.mjs`), `files 缺 ${c}.mjs`);
@@ -153,6 +194,11 @@ test("组件契约：cordis.patch.yml 恰好 6 行组件（id + 子路径 name�
     assert.deepEqual(mod.inject, ["agents", "tools"]);
     assert.equal(typeof mod.apply, "function");
   }
+  const mcConfig = rt.mods["model-chain"].Config;
+  assert.ok(mcConfig?.dict?.modelChain, "model-chain 应导出含 modelChain 的 Config schema");
+  assert.equal(mcConfig.dict.modelChain.volatileFlag, true, "modelChain 必须是 volatile 字段");
+  assert.equal(mcConfig.dict.modelChain.defaultValue?.length, 0, "modelChain 默认空数组");
+  assert.equal(mcConfig.dict.modelChainCodes.volatileFlag, true, "modelChainCodes 必须是 volatile 字段");
 });
 
 test("组件隔离：每个入口只注册自己的钩子，单独加载不会带上别组的注入/门禁/工具", async () => {
@@ -324,6 +370,41 @@ test("model-chain 组件：额度失败按链前进、重试优先、链外与�
     async () => undefined,
   );
   assert.deepEqual(a.picked, [], "空链时组件休眠");
+
+  // 设置页编辑的是 volatile 配置字段：插件在 apply 时拿到的 config.modelChain 是带 get() 的引用。
+  // 这里用可变的假引用覆盖「初始为空链、之后在设置页新增链项」与「每次失败都读最新链/触发码」。
+  let liveChain = [];
+  let liveCodes = ["QUOTA"];
+  const live = mount(rt, "model-chain", {
+    logFile: join(rt.dir, "mc-live.log"),
+    modelChain: { get: () => liveChain },
+    modelChainCodes: { get: () => liveCodes },
+  });
+  const liveCall = (agent, code) =>
+    dispatch(
+      execList([live], "agent/request-finish"),
+      { agent, reason: { kind: "error", failure: { code } }, turn: 1, step: 1 },
+      async () => undefined,
+    );
+  a = makeAgent(chain[0]);
+  await liveCall(a, "QUOTA");
+  assert.deepEqual(a.picked, [], "初始空链不换");
+  liveChain = [chain[0], chain[1]];
+  a = makeAgent(chain[0]);
+  await liveCall(a, "QUOTA");
+  assert.deepEqual(a.picked, [chain[1]], "空链起步时也要监听，配置更新后立即生效");
+  liveChain = [chain[1], chain[2]];
+  a = makeAgent(chain[1]);
+  await liveCall(a, "QUOTA");
+  assert.deepEqual(a.picked, [chain[2]], "每次失败读取最新链");
+  liveCodes = [];
+  a = makeAgent(chain[1]);
+  await liveCall(a, "QUOTA");
+  assert.deepEqual(a.picked, [], "触发码清空后不换");
+  liveChain = [chain[2], chain[0]];
+  a = makeAgent({ provider: "other", model: "default" });
+  await live.handlers.get("agent/created")[0].fn({ agent: a, source: "startup" });
+  assert.deepEqual(a.picked, [chain[2]], "新会话读取最新链首");
 });
 
 test("依赖隔离：write-gates 单独加载时裸写门/回复门闲置；伙伴挂载后生效、卸载后再闲置", async () => {

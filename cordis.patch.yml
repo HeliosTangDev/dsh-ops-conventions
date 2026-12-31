@@ -1,5 +1,6 @@
 - insert:
-    # 6 个可独立开关的组件入口（同一个包的子路径导出，共享 index.mjs 里的核心与状态）。
+    # 6 个可独立开关的组件入口（同一个包的子路径导出，共享 index.mjs 里的核心与状态）
+    # + 1 个只承载浏览器端设置页的包根行（Host apply 用 enabled:false 关掉，不重复注册）。
     # 配置按行给：profile 里用相同 id 覆盖本行 config（config 是整块替换，不是深合并），
     # 每行至少带上 configFile（外置配置）或自己需要的键；详见 README「组件开关」。
     - id: dsh-ops-conventions-bell
@@ -14,3 +15,9 @@
       name: 'dsh-ops-conventions/observability'
     - id: dsh-ops-conventions-model-chain
       name: 'dsh-ops-conventions/model-chain'
+    # client.js 只挂在 name 等于包名的 Loader 行上；这一行的 config.enabled=false 让
+    # index.mjs 的 apply 直接返回，不会把 6 个组件再注册一遍。
+    - id: dsh-ops-conventions-ui
+      name: 'dsh-ops-conventions'
+      config:
+        enabled: false

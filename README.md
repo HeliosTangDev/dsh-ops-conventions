@@ -136,6 +136,7 @@ node install.mjs /path/to/profile --link
 
 包的 `cordis.patch.yml` 现在插入 6 行组件，而不是旧的单行整包：每行是同一个包的子路径导出，
 在 DSH 插件页各有一条独立记录和「运行中」开关（关掉某行 = 该组件的钩子/工具完全不注册）。
+另外还有 1 行只承载浏览器端设置页的包根行 `dsh-ops-conventions-ui`（name 为包名 `dsh-ops-conventions`，`config.enabled: false` 让 Host `apply` 直接返回，不会重复注册各组件）。
 
 | 组件 id | 行 name（包子路径） | 负责 | 关键配置 |
 |---|---|---|---|
@@ -145,15 +146,19 @@ node install.mjs /path/to/profile --link
 | `dsh-ops-conventions-exec-tools` | `dsh-ops-conventions/exec-tools` | 注册 `ops_run` / `ops_write` / `ops_status` 三个工具，以及 `ops_run` 的调用方工作区/会话授权 | `narrowTool`、`narrowConfigFile`、`writeTool`、`writeWhitelist`、`statusTool` |
 | `dsh-ops-conventions-observability` | `dsh-ops-conventions/observability` | 现场状态行、维护摘要、事件信号、压缩提示/阈值预警、版本引用核对、习惯收件箱采集与常驻检查刷新 | `status`、`maintReport`、`signalsFile`、`versionWarning`、`compactWarnPct` |
 | `dsh-ops-conventions-model-chain` | `dsh-ops-conventions/model-chain` | 自动换模型：新会话选链首，额度/限流类失败后按 `modelChain` 单向前进到下一项 | `modelChain`、`modelChainCodes` |
+| `dsh-ops-conventions-ui` | `dsh-ops-conventions` | 只承载浏览器端设置页（`client.js`）；Host 侧用 `enabled: false` 关掉，**开着才有 model-chain 的设置页** | （保持 bundle 自带的 `enabled: false`） |
 
 **共享核心**：配置解析/合并、规则函数、`gate-marks` 落盘、会话级标记（`Symbol.for`）、日志/信号写入都在
 `index.mjs` 里；6 个入口只是各自调用 `applyComponent(ctx, config, "组件名")`，同进程内按 `logFile` 共享同一份运行时状态
 （已注入版本、上一条回复缓存、已读标记、执行计数等）。旧的根入口 `index.mjs`（`apply = 一次全装`）保留给
-手工直接挂根入口的场景和既有测试，但 **bundle patch 不再插入它**（否则会重复注册）。
+手工直接挂根入口的场景和既有测试，但 **bundle patch 不再插入旧的单行 id `dsh-ops-conventions`**（否则会重复注册）；
+新增的 `dsh-ops-conventions-ui` 只是带 `enabled: false` 的根行，Host 侧不会注册任何组件。
 
 **配置按行给**：每个组件只读自己那一行的 `config`（先读 `configFile` 指向的 JSON 作底，再用该行 YAML 显式键覆盖，浅合并）。
 profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块替换**，不是深合并。所以从旧版单行升级时，
 必须把原来那一行的配置交给每一行，二选一：
+例外：`model-chain` 行的 `modelChain` / `modelChainCodes` 是 `.volatile()` 配置字段，由该行的设置页读写（保存在该行 config 里），
+不要放进 `configFile` 指向的外置 JSON；其余 5 行不读这两个键。
 
 1. **推荐（不重复配置）**：把原先写在 profile 里 `id: dsh-ops-conventions` 行内的覆盖键（`writeWhitelist`、`blockedTools`、
    `structGates`、`replyChecks`、`planGate`、`features` 等）挪进 `configFile` 指向的 JSON，然后 profile 里只写 6 行
@@ -189,7 +194,7 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
 2. **最少改动**：把旧行的 6 处整块复制成 6 个 id 对应的行（每行 `config` 与原行相同）。改完删掉旧的
    `- id: dsh-ops-conventions` 行：新 patch 里没有这个 id，旧行既不会生效，也容易误以为还在配置。
 
-6 行的 `config` 应保持一致（同一份配置）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
+6 行的 `config` 应保持一致（同一份配置；`model-chain` 的 volatile 字段由它自己的设置页维护）；要关某个功能用插件页的行开关或 `features`，不要只改其中一行的 `config`，
 否则各组件对同一开关的理解会不一致。
 
 **组件间依赖按运行时挂载判定**：`write-gates` 的裸写禁区/裸调用拦截依赖 `exec-tools` 提供受控通道，
@@ -199,15 +204,16 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
 
 ### 自动换模型：模型优先级链（`model-chain`，2027-01-01）
 
-组件 `model-chain` 解决「一个模型额度用完（或被限流）后还要手动切模型」：在配置里写一条有序的模型链，插件负责按链换。
+组件 `model-chain` 解决「一个模型额度用完（或被限流）后还要手动切模型」：在插件页设置一条有序的模型链，插件负责按链换。
 
 - **配置 `modelChain`**：有序数组，每项 `{ "provider": "...", "model": "...", "reasoningEffort": "high" }`；`reasoningEffort` 可省略（省略 = Auto / 适配器默认）。当前选择按 provider + model + 完整档位匹配；省略档位只匹配省略档位的链项。
+- **设置页**：在 DSH 插件页打开 `dsh-ops-conventions`，进入 `model-chain` 那一行点「配置」。下拉列表来自与输入框模型菜单同源的 `ctx.modelDirectories`（已有 provider 分组、模型和推理档位）；可加入链尾、上移/下移、删除、逐项选档位，再保存或放弃修改。`modelChain` / `modelChainCodes` 是 `.volatile()` 字段：保存后插件在事件发生时现读 `.get()`，**无需重启插件即生效**；首次安装/升级后仍需重载一次让新的客户端页加载。设置页由 `dsh-ops-conventions-ui` 行承载，别关它。
 - **新会话**：宿主 `agent/created` 的 `source: "startup"` 且不是子代理会话时，选链第一项；恢复会话保留已有选择，子代理不动。在新会话里手动选模型会覆盖它。宿主默认模型（`agent-default-model`）只在本组件关闭/链为空时决定新会话用哪个。
 - **失败触发**：默认只认 `QUOTA`、`ACCOUNT_QUOTA`、`RATE_LIMIT`（可用 `modelChainCodes` 覆盖，例如加 `SERVER`、`NO_ADAPTER`）。`AUTH`、`CONTEXT_WINDOW_EXCEEDED` 等默认不触发。
 - **生效时机**：`agent.model.select()` 只对下一个尚未准备的步骤生效，**当前失败请求不会重发**；本轮仍报告失败，下一条消息才用新模型。这是当前 DSH 钩子的限制，不是自动重试。
 - **单向前进**：从当前完整选择在链中的位置取下一项；已是最后一项或当前不在链中时不换（日志 `model-chain: no next (...)`）。不回头、不轮询。
 - **与 `dsh-llm-retry` 的配合**：本组件先 `await next()`，下游决定重试时原样返回；`RATE_LIMIT` 这类可重试错误先由重试插件按策略重试，重试耗尽/不重试后本组件才切下一项；`QUOTA` / `ACCOUNT_QUOTA` 默认不重试，直接切。
-- **配置示例**（放在该行 `configFile` 指向的 JSON）：
+- **配置示例**（`modelChain` 存在 `model-chain` 行的 config 里；下面只是该行 config 的字段示意，通常由设置页写）：
 
   ```json
   {
@@ -220,7 +226,7 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
   }
   ```
 
-- 链条目缺 provider/model 会被丢弃；整个链为空时组件休眠（记日志 `model-chain: chain empty or invalid (component idle)`），不影响其他组件。改链/改触发码后需关开该组件或重启宿主重新读取配置。
+- 链条目缺 provider/model 会被丢弃；整个链为空时组件不换模型（监听器照常注册，等设置页填入后立即按新链生效）。`modelChainCodes` 默认不在设置页里显示；要改触发码，编辑该行 YAML 后关开组件或重启宿主。手动改 profile 的 YAML 也需要重载才生效。
 
 ### 窄工具（`ops_run`，默认关闭）
 

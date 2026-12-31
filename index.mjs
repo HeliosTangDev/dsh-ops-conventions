@@ -637,54 +637,61 @@ export function applyComponent(ctx, config = {}, component = "all") {
   // - 失败后先 await next() 让 dsh-llm-retry 等下游先决策；下游不重试且是额度/限流错误时才切下一项。
   // - agent.model.select() 从下一个尚未准备的步骤生效，本轮仍以失败结束，不假装能热重发。
   if (runModelChain) {
-    const modelChain = normalizeModelChain(config.modelChain);
-    const modelChainCodes = normalizeModelChainCodes(config.modelChainCodes);
+    // 2027-01-01 设置页：modelChain / modelChainCodes 在 Config schema 里是 .volatile() 字段，
+    // Cordis 传给 apply 的是带 get() 的引用；每次事件现读最新值，设置页保存后不用重启插件。
+    // 纯数组配置（旧 profile / 单测直接传对象）也兼容。
+    const cfgValue = (v) => (v && typeof v === "object" && typeof v.get === "function" ? v.get() : v);
+    const readChain = () => normalizeModelChain(cfgValue(config.modelChain));
+    const readCodes = () => normalizeModelChainCodes(cfgValue(config.modelChainCodes));
     const selLabel = (s) =>
       `${s.provider}/${s.model}${s.reasoningEffort ? "@" + s.reasoningEffort : ""}`;
     const isSubagentAgent = (agent) => String(agent?.session?.header?.origin ?? "") === "subagent";
-    if (!modelChain.length) {
-      log("model-chain: chain empty or invalid (component idle)");
+    const initialChain = readChain();
+    if (!initialChain.length) {
+      log("model-chain: chain empty or invalid (listeners active for settings)");
     } else {
       log(
-        `model-chain: loaded entries=${modelChain.length} codes=${modelChainCodes.join(",") || "-"} first=${selLabel(modelChain[0])}`,
+        `model-chain: loaded entries=${initialChain.length} codes=${readCodes().join(",") || "-"} first=${selLabel(initialChain[0])}`,
       );
-      ctx.on("agent/created", (payload = {}) => {
-        try {
-          const { agent, source } = payload;
-          if (source !== "startup") return;
-          if (isSubagentAgent(agent)) return;
-          if (typeof agent?.model?.select !== "function") return;
-          const first = modelChain[0];
-          agent.model.select({ ...first });
-          log(`model-chain: new session select ${selLabel(first)} session=${agent?.id ?? "?"}`);
-        } catch (e) {
-          log(`model-chain: new session select error: ${e?.message ?? String(e)}`);
-        }
-      });
-      ctx.on("agent/request-finish", async (payload, next) => {
-        const action = await next();
-        try {
-          if (action?.kind === "retry") return action;
-          if (!payload || !isModelChainError(payload.reason, modelChainCodes)) return action;
-          const agent = payload.agent;
-          if (isSubagentAgent(agent)) return action;
-          const cur = typeof agent?.model?.current === "function" ? agent.model.current() : null;
-          const nextSel = nextModelInChain(modelChain, cur);
-          if (!cur || !nextSel) {
-            if (cur) log(`model-chain: no next (${selLabel(cur)})`);
-            return action;
-          }
-          agent.model.select({ ...nextSel });
-          log(
-            `model-chain: switch ${payload.reason?.failure?.code ?? "?"} session=${agent?.id ?? "?"} ${selLabel(cur)} -> ${selLabel(nextSel)}`,
-          );
-          return action;
-        } catch (e) {
-          log(`model-chain: switch error: ${e?.message ?? String(e)}`);
-          return action;
-        }
-      });
     }
+    // 即使初始链为空也要注册监听：设置页首次填入链后，后续会话/失败立即按新链处理。
+    ctx.on("agent/created", (payload = {}) => {
+      try {
+        const { agent, source } = payload;
+        if (source !== "startup") return;
+        if (isSubagentAgent(agent)) return;
+        if (typeof agent?.model?.select !== "function") return;
+        const first = readChain()[0];
+        if (!first) return;
+        agent.model.select({ ...first });
+        log(`model-chain: new session select ${selLabel(first)} session=${agent?.id ?? "?"}`);
+      } catch (e) {
+        log(`model-chain: new session select error: ${e?.message ?? String(e)}`);
+      }
+    });
+    ctx.on("agent/request-finish", async (payload, next) => {
+      const action = await next();
+      try {
+        if (action?.kind === "retry") return action;
+        if (!payload || !isModelChainError(payload.reason, readCodes())) return action;
+        const agent = payload.agent;
+        if (isSubagentAgent(agent)) return action;
+        const cur = typeof agent?.model?.current === "function" ? agent.model.current() : null;
+        const nextSel = nextModelInChain(readChain(), cur);
+        if (!cur || !nextSel) {
+          if (cur) log(`model-chain: no next (${selLabel(cur)})`);
+          return action;
+        }
+        agent.model.select({ ...nextSel });
+        log(
+          `model-chain: switch ${payload.reason?.failure?.code ?? "?"} session=${agent?.id ?? "?"} ${selLabel(cur)} -> ${selLabel(nextSel)}`,
+        );
+        return action;
+      } catch (e) {
+        log(`model-chain: switch error: ${e?.message ?? String(e)}`);
+        return action;
+      }
+    });
   }
 
   // 在回复产生时缓存最后一条 assistant 文本（pre-step 的 messages 里看不到 assistant，

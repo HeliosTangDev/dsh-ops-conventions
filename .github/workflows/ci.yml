@@ -42,6 +42,7 @@ jobs:
           node --check exec-tools.mjs
           node --check observability.mjs
           node --check model-chain.mjs
+          node --check client.js
           node --check rule.mjs
           node --check install.mjs
 
@@ -53,3 +54,4 @@ jobs:
           ls -la test
           node test/rule.test.mjs
           node test/model-chain.test.mjs
+          node test/model-chain-ui.test.mjs

@@ -1,5 +1,12 @@
 ## 未发布（2026-12-30）
 
+### 新增：model-chain 设置页（2027-01-01）
+- 起因：模型链只能手改 JSON 不方便；按本人决定做插件内设置页（方案 A），只做 model-chain 这一行。
+- Host：`model-chain.mjs` 导出 `Config`（schemastery；`modelChain` / `modelChainCodes` 为 `.volatile()` 字段，`@deepseek-ai/schemastery` 加入 peerDependencies）；`index.mjs` 在事件发生时现读 `.get()`，即使初始空链也注册监听，设置页保存后无需重启插件即生效。profile 的 `model-chain` 行成为链的唯一来源，`ops-conventions*.json` 不再带 `modelChain` / `modelChainCodes`。
+- Client：新增 `client.js`（`dsh.client` + `./client` 导出，package `files`/CI/`sync.cmd` 同步），模块 id 为包名 `dsh-ops-conventions`；注册 `plugins.row.config`（key `dsh-ops-conventions#dsh-ops-conventions-model-chain`），通过 `ctx.configForms.get(行 id)` 读快照/`mutate` 保存，用 `ctx.modelDirectories` 的已有模型目录（provider 分组 + 推理档位）做下拉添加；页面支持加入链尾、上移/下移、删除、逐项档位选择、保存/放弃修改、只读与目录错误提示。
+- 挂载：`cordis.patch.yml` 新增第 7 行 `dsh-ops-conventions-ui`（name 为包名 `dsh-ops-conventions`，`config.enabled: false`）承载浏览器半区；Host `apply` 直接返回，不重复注册组件，profile 不需要新增行。
+- 测试：新增 `test/model-chain-ui.test.mjs`（客户端契约 + 纯函数）；`test/components.test.mjs` 更新为 6 组件 + UI 根行，并加 volatile 引用实时读取用例；`test/host-contract.test.mjs` 的 peer 检查扩到全部组件入口。全套 236 项 235 过 1 跳过。真机页面需本人重载插件后验证。
+
 ### 新增：自动换模型组件（model-chain，2027-01-01）
 - 背景：模型调用优先级链（默认第一项、额度/限流类失败后自动换下一个）按本人决定做进本插件，成为第 6 个可独立开关的组件，不另起插件。
 - 改法：新增 `model-chain.mjs` 入口与 `dsh-ops-conventions-model-chain` 行（`cordis.patch.yml`、`package.json` 的 exports/files、CI 语法检查、`sync.cmd` 同步清单）；纯函数 `normalizeModelChain` / `nextModelInChain` / `normalizeModelChainCodes` / `isModelChainError` 放 `rule.mjs`；`index.mjs` 仅在该组件挂载时注册 `agent/created` 与 `agent/request-finish`。
