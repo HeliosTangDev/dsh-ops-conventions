@@ -1,3 +1,12 @@
+## 0.17.1（2027-01-01）
+
+### 修复：Linux 发布测试失败，补发 0.17.1
+- 现象：GitHub `release` run #46 的 Test（`npm test`）在 ubuntu Node 22 上失败 3 项，均在 `test/components.test.mjs`；BOM 检查通过，Pack 与 Create GitHub Release 全部跳过，**0.17.0 的 GitHub Release 未生成**。
+- 根因：`ops_write` 的 `writeWhitelist` 合同是 Windows 绝对路径；组件测试在 Linux 上用 `mkdtemp` 生成的 `/tmp/...` 当白名单，被 `normalizeWriteWhitelist` 过滤成空，`ops_write` 未注册，依赖它的裸写门也没有候选路径。
+- 改法：测试的注册/裸写门断言改用 Windows 样式路径，真实 `ops_write` 落盘只在 Windows 上验证；`ops_write` 的行为合同不变。CI 逻辑测试改为完整 `npm test`，与 release 一致，避免只跑 3 个文件而漏测。
+- 验证：Node 22 默认 `node --test` 与 Node 24 `node --test --test-isolation=none` 均 237 项 / 236 通过 / 1 跳过。功能代码与 0.17.0 相同；v0.17.0 tag 已推送但 Release 未生成，改发 **0.17.1**（完整变更见仓库 CHANGELOG 的 0.17.0 段）。
+- 本版包含 0.17.0 的全部功能：按模型注入交互策略；单包拆为 bell / write-gates / reply-gates / ops-run / ops-write / observability / model-chain 7 个可开关组件；model-chain 自动换模型与设置页（含 Auto 档位匹配修复）；exec-tools 拆为 ops-run / ops-write。
+
 ## 0.17.0（2027-01-01）
 
 ### 修复：model-chain Auto 档位匹配（2027-01-01）
