@@ -1,11 +1,11 @@
-## 未发布（2026-12-30）
+## 0.17.0（2027-01-01）
 
 ### 修复：model-chain Auto 档位匹配（2027-01-01）
 - 现象：本机 desktop 的 `modelChain` 两项都没写 `reasoningEffort`（设置页的 Auto），失败日志却是 `model-chain: no next (minimax-cn/DeepSeek-Flash@auto)`，没有切到下一项。
 - 根因：`sameModelChainSelection` 对 `reasoningEffort` 做精确字符串比较，链项省略（`undefined`/空串）与当前选择的 `auto` 不相等。
 - 改法：`rule.mjs` 新增匹配归一：省略/空串与 `auto`（大小写不敏感）视为同一 Auto；`high`/`low` 等显式基础档位仍严格匹配；返回的下一项保持原样，不改设置页和触发规则。
 - 测试：`test/model-chain.test.mjs` 新增「省略档位 ↔ 显式 auto 双向匹配、空串等价、auto 不与 high 混配」用例，先 RED 后 GREEN；全量 237 项，236 通过、1 跳过（原有 `--target` 红门）。
-- 版本仍为 0.16.0（未发布），本次不发版、不 push；link 方式改完由本人重载插件生效。
+- 该修复随 v0.17.0 发布；link 方式同步后由本人重载插件生效。
 
 ### 拆分：exec-tools 拆为 ops-run / ops-write（2027-01-01）
 - 起因：原 `exec-tools` 一行同时装 `ops_run`、`ops_write`、`ops_status`，页面「运行中」与行内 `narrowTool`/`writeTool` 子开关状态可能不一致。按本人确认的方案 A 拆成两行，让每一行直接对应一个工具的启停。
@@ -14,21 +14,21 @@
 - 依赖修正：`write-gates` 的裸写门只跟 `ops-write`、裸调用门只跟 `ops-run`；候选规则按 `writeWhitelist`/`narrowConfigFile` 是否配置生成，运行时按伙伴组件是否挂载启停，不再被旧 `narrowTool`/`writeTool`/`features` 键关掉。
 - 本机迁移：desktop 的 `ops-run` 行开启、`ops-write` 行保持关闭；web 两行均关闭；备份在 `D:\software\ToolsDev\_backups\bell-split-ops-20270101\`。
 - 测试：`test/components.test.mjs` 更新为 7 组件，并新增「旧开关不控制行挂载」「裸写门只跟 ops-write、裸调用门只跟 ops-run，伙伴挂载/卸载生效与闲置」断言；`test/config.test.mjs` 更新功能表断言。全量 236 项，235 通过、1 跳过（原有 --target 红门）。
-- 版本仍为 0.16.0（未发布），本次不发版、不 push。
+- 该拆分随 v0.17.0 发布。
 
 ### 新增：model-chain 设置页（2027-01-01）
 - 起因：模型链只能手改 JSON 不方便；按本人决定做插件内设置页（方案 A），只做 model-chain 这一行。
 - Host：`model-chain.mjs` 导出 `Config`（schemastery；`modelChain` / `modelChainCodes` 为 `.volatile()` 字段，`@deepseek-ai/schemastery` 加入 peerDependencies）；`index.mjs` 在事件发生时现读 `.get()`，即使初始空链也注册监听，设置页保存后无需重启插件即生效。profile 的 `model-chain` 行成为链的唯一来源，`ops-conventions*.json` 不再带 `modelChain` / `modelChainCodes`。
 - Client：新增 `client.js`（`dsh.client` + `./client` 导出，package `files`/CI/`sync.cmd` 同步），模块 id 为包名 `dsh-ops-conventions`；注册 `plugins.row.config`（key `dsh-ops-conventions#dsh-ops-conventions-model-chain`），通过 `ctx.configForms.get(行 id)` 读快照/`mutate` 保存，用 `ctx.modelDirectories` 的已有模型目录（provider 分组 + 推理档位）做下拉添加；页面支持加入链尾、上移/下移、删除、逐项档位选择、保存/放弃修改、只读与目录错误提示。
 - 挂载：`cordis.patch.yml` 新增第 7 行 `dsh-ops-conventions-ui`（name 为包名 `dsh-ops-conventions`，`config.enabled: false`）承载浏览器半区；Host `apply` 直接返回，不重复注册组件，profile 不需要新增行。
-- 测试：新增 `test/model-chain-ui.test.mjs`（客户端契约 + 纯函数）；`test/components.test.mjs` 更新为 6 组件 + UI 根行，并加 volatile 引用实时读取用例；`test/host-contract.test.mjs` 的 peer 检查扩到全部组件入口。全套 236 项 235 过 1 跳过。真机页面需本人重载插件后验证。
+- 测试：新增 `test/model-chain-ui.test.mjs`（客户端契约 + 纯函数）；`test/components.test.mjs` 当时更新为 6 组件 + UI 根行（后续 exec-tools 拆行后为 7 组件），并加 volatile 引用实时读取用例；`test/host-contract.test.mjs` 的 peer 检查扩到全部组件入口。全套 236 项 235 过 1 跳过。真机页面需本人重载插件后验证。
 
 ### 新增：自动换模型组件（model-chain，2027-01-01）
 - 背景：模型调用优先级链（默认第一项、额度/限流类失败后自动换下一个）按本人决定做进本插件，成为第 6 个可独立开关的组件，不另起插件。
 - 改法：新增 `model-chain.mjs` 入口与 `dsh-ops-conventions-model-chain` 行（`cordis.patch.yml`、`package.json` 的 exports/files、CI 语法检查、`sync.cmd` 同步清单）；纯函数 `normalizeModelChain` / `nextModelInChain` / `normalizeModelChainCodes` / `isModelChainError` 放 `rule.mjs`；`index.mjs` 仅在该组件挂载时注册 `agent/created` 与 `agent/request-finish`。
 - 行为：`agent/created` 且 `source === "startup"`、非子代理会话时选 `modelChain[0]`；失败（默认 `QUOTA` / `ACCOUNT_QUOTA` / `RATE_LIMIT`，可用 `modelChainCodes` 改）时先 `await next()`，下游不重试才从当前完整选择（provider/model/reasoningEffort）在链中的位置取下一项并 `agent.model.select()`。最后一项、链外模型不换；`AUTH`、`CONTEXT_WINDOW_EXCEEDED` 默认不触发；链为空时组件休眠。
 - 边界：`select()` 从下一个尚未准备的步骤生效，当前失败请求不重发（本轮仍报错结束，下一条消息换新模型）；`RATE_LIMIT` 会先由 `dsh-llm-retry` 按策略重试，耗尽后本组件才切。
-- 测试：新增 `test/model-chain.test.mjs` 3 例（纯函数先 RED 后 GREEN）；`test/components.test.mjs` 增 model-chain 组件行为用例并更新为 6 组件契约；README 增「自动换模型：模型优先级链」节。
+- 测试：新增 `test/model-chain.test.mjs` 3 例（纯函数先 RED 后 GREEN）；`test/components.test.mjs` 增 model-chain 组件行为用例并更新为当时的 6 组件契约；README 增「自动换模型：模型优先级链」节。
 
 ### 拆分：单包拆成 5 个可独立开关的组件（门铃 / 写入门禁 / 回复门 / 窄工具 / 观测）
 - 起因：此前 `dsh-ops-conventions` 整包一个 `apply`，插件页只有一条开关；想单关门铃/单关窄工具做不到。
@@ -47,7 +47,7 @@
   未迁移时 5 行会按默认配置加载（只有门铃 + INDEX 门开，窄工具/待办门/结构门/回复扫描等全部关闭）。
 - 测试：新增 `test/components.test.mjs` 4 例（patch/exports 契约、每组件只注册自己的钩子、伙伴组件挂载/卸载时依赖门的启停、
   5 个独立 ctx 合起来等价于单入口）；原有 223 例保持通过（1 例 --target 红门跳过）。
-- 版本号保持 0.16.0（发布时再 bump）。
+- 该拆分随 v0.17.0 发布。
 
 ## 0.16.0（2026-12-27）
 
