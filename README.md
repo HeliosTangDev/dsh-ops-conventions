@@ -210,7 +210,7 @@ profile 里用 bundle 行的 **相同 id** 覆盖该行；`config` 是**整块�
 
 组件 `model-chain` 解决「一个模型额度用完（或被限流）后还要手动切模型」：在插件页设置一条有序的模型链，插件负责按链换。
 
-- **配置 `modelChain`**：有序数组，每项 `{ "provider": "...", "model": "...", "reasoningEffort": "high" }`；`reasoningEffort` 可省略（省略 = Auto / 适配器默认）。当前选择按 provider + model + 完整档位匹配；省略档位只匹配省略档位的链项。
+- **配置 `modelChain`**：有序数组，每项 `{ "provider": "...", "model": "...", "reasoningEffort": "high" }`；`reasoningEffort` 可省略（省略 = Auto / 适配器默认）。当前选择按 provider + model + 档位匹配：设置页的 Auto 写成省略档位，而宿主当前选择可能记成 `reasoningEffort: "auto"`，匹配时两者视为同一 Auto；显式基础档位仍严格相等。
 - **设置页**：在 DSH 插件页打开 `dsh-ops-conventions`，进入 `model-chain` 那一行点「配置」。下拉列表来自与输入框模型菜单同源的 `ctx.modelDirectories`（已有 provider 分组、模型和推理档位）；可加入链尾、上移/下移、删除、逐项选档位，再保存或放弃修改。`modelChain` / `modelChainCodes` 是 `.volatile()` 字段：保存后插件在事件发生时现读 `.get()`，**无需重启插件即生效**；首次安装/升级后仍需重载一次让新的客户端页加载。设置页由 `dsh-ops-conventions-ui` 行承载，别关它。
 - **新会话**：宿主 `agent/created` 的 `source: "startup"` 且不是子代理会话时，选链第一项；恢复会话保留已有选择，子代理不动。在新会话里手动选模型会覆盖它。宿主默认模型（`agent-default-model`）只在本组件关闭/链为空时决定新会话用哪个。
 - **失败触发**：默认只认 `QUOTA`、`ACCOUNT_QUOTA`、`RATE_LIMIT`（可用 `modelChainCodes` 覆盖，例如加 `SERVER`、`NO_ADAPTER`）。`AUTH`、`CONTEXT_WINDOW_EXCEEDED` 等默认不触发。

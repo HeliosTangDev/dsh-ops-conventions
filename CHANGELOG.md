@@ -1,5 +1,12 @@
 ## 未发布（2026-12-30）
 
+### 修复：model-chain Auto 档位匹配（2027-01-01）
+- 现象：本机 desktop 的 `modelChain` 两项都没写 `reasoningEffort`（设置页的 Auto），失败日志却是 `model-chain: no next (minimax-cn/DeepSeek-Flash@auto)`，没有切到下一项。
+- 根因：`sameModelChainSelection` 对 `reasoningEffort` 做精确字符串比较，链项省略（`undefined`/空串）与当前选择的 `auto` 不相等。
+- 改法：`rule.mjs` 新增匹配归一：省略/空串与 `auto`（大小写不敏感）视为同一 Auto；`high`/`low` 等显式基础档位仍严格匹配；返回的下一项保持原样，不改设置页和触发规则。
+- 测试：`test/model-chain.test.mjs` 新增「省略档位 ↔ 显式 auto 双向匹配、空串等价、auto 不与 high 混配」用例，先 RED 后 GREEN；全量 237 项，236 通过、1 跳过（原有 `--target` 红门）。
+- 版本仍为 0.16.0（未发布），本次不发版、不 push；link 方式改完由本人重载插件生效。
+
 ### 拆分：exec-tools 拆为 ops-run / ops-write（2027-01-01）
 - 起因：原 `exec-tools` 一行同时装 `ops_run`、`ops_write`、`ops_status`，页面「运行中」与行内 `narrowTool`/`writeTool` 子开关状态可能不一致。按本人确认的方案 A 拆成两行，让每一行直接对应一个工具的启停。
 - 改法：`cordis.patch.yml` / `package.json` exports/files / CI / `sync.cmd` 把 `exec-tools` 换成 `ops-run` 与 `ops-write`；新增 `ops-run.mjs`、`ops-write.mjs`，删除 `exec-tools.mjs`。`ops-run` 注册 `ops_run`（需 `narrowConfigFile`）与 `ops_status`，并保留 `ops_run` 的调用方工作区/会话授权；`ops-write` 注册 `ops_write`（需 `writeWhitelist`）。

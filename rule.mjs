@@ -1583,6 +1583,8 @@ export function preserveWriteEol(content, previousContent) {
 /**
  * 自动换模型（模型优先级链，2027-01-01）：链写在插件配置 modelChain 里，
  * 每一项是完整选择 { provider, model, reasoningEffort? }（省略 effort = Auto）。
+ * 设置页的 Auto 写成省略档位，宿主当前选择可能记成 reasoningEffort:"auto"：
+ * 匹配时把省略/空与 auto 归为同一 Auto，显式基础档位仍严格相等。
  * 失败时按当前完整选择在链中的位置取下一项；匹配不上或已到最后一项就不换。
  */
 export const MODEL_CHAIN_DEFAULT_CODES = Object.freeze(["QUOTA", "ACCOUNT_QUOTA", "RATE_LIMIT"]);
@@ -1604,12 +1606,17 @@ export function normalizeModelChain(raw) {
   return out;
 }
 
+function modelChainEffortForMatch(value) {
+  const effort = typeof value === "string" ? value.trim() : "";
+  return !effort || effort.toLowerCase() === "auto" ? "auto" : effort;
+}
+
 function sameModelChainSelection(a, b) {
   if (!a || !b) return false;
   return (
     a.provider === b.provider &&
     a.model === b.model &&
-    String(a.reasoningEffort ?? "") === String(b.reasoningEffort ?? "")
+    modelChainEffortForMatch(a.reasoningEffort) === modelChainEffortForMatch(b.reasoningEffort)
   );
 }
 

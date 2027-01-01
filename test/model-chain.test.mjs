@@ -69,3 +69,45 @@ test("model-chain 纯函数：只对 error 的额度/限流失败码触发，可
   assert.deepEqual(normalizeModelChainCodes([]), []);
   assert.deepEqual(normalizeModelChainCodes("bad"), ["QUOTA", "ACCOUNT_QUOTA", "RATE_LIMIT"]);
 });
+
+test("model-chain 纯函数：Auto 的省略档位与显式 auto 互相匹配；显式 high/low 不混配", () => {
+  const autoOmitted = [
+    { provider: "p1", model: "m1" },
+    { provider: "p2", model: "m2" },
+  ];
+  assert.deepEqual(
+    nextModelInChain(autoOmitted, { provider: "p1", model: "m1", reasoningEffort: "auto" }),
+    autoOmitted[1],
+    "设置页写出的省略档位要匹配当前 auto",
+  );
+  assert.deepEqual(
+    nextModelInChain(autoOmitted, { provider: "p1", model: "m1", reasoningEffort: "" }),
+    autoOmitted[1],
+    "空串等价于省略档位",
+  );
+  const autoExplicit = [
+    { provider: "p1", model: "m1", reasoningEffort: "auto" },
+    { provider: "p2", model: "m2" },
+  ];
+  assert.deepEqual(
+    nextModelInChain(autoExplicit, { provider: "p1", model: "m1" }),
+    autoExplicit[1],
+    "链项显式 auto 要匹配当前省略档位",
+  );
+  assert.equal(
+    nextModelInChain(
+      [
+        { provider: "p1", model: "m1", reasoningEffort: "high" },
+        { provider: "p2", model: "m2" },
+      ],
+      { provider: "p1", model: "m1", reasoningEffort: "auto" },
+    ),
+    null,
+    "auto 不能匹配显式 high",
+  );
+  assert.equal(
+    nextModelInChain(autoOmitted, { provider: "p1", model: "m1", reasoningEffort: "high" }),
+    null,
+    "显式 high 不能匹配省略档位",
+  );
+});
