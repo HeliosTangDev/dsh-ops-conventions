@@ -10,7 +10,7 @@
  *   node release.mjs patch --prepare   # 只 bump+commit+tag，不推送（网络差时用）
  *   node release.mjs --push-only       # 把当前版本的 main 与 tag 推上去（重试推送用）
  *
- * 原则：日常改动只 commit/push，不发版；只有"要让别人装"的时候才跑这条命令。
+ * 原则：发版由助手主动判断并负责发起；本地准备用 --prepare（bump+commit+tag），push 由本人执行。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
