@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const COMPONENTS = ["bell", "write-gates", "reply-gates", "ops-run", "ops-write", "observability", "model-chain"];
 const COMPONENT_IDS = COMPONENTS.map((c) => `dsh-ops-conventions-${c}`);
 const REPLY_VIOLATION = Symbol.for("dsh.opsConventions.replyViolation");
+const IS_WIN = process.platform === "win32";
 
 let runtimePromise;
 async function loadRuntime() {
@@ -280,7 +281,9 @@ test("组件隔离：每个入口只注册自己的钩子，单独加载不会�
 
   // 4b) ops-write：行挂载 + writeWhitelist 即注册 ops_write，不再看旧 writeTool 子开关
   {
-    const allow = join(rt.dir, "iso-ow.txt");
+    // ops_write 的白名单合同是 Windows 绝对路径。非 Windows 平台用 Windows 样式路径
+    // 验证组件注册；真正落盘写入只在 Windows 上验证，避免把 Linux 的 /tmp 当白名单。
+    const allow = IS_WIN ? join(rt.dir, "iso-ow.txt") : "D:/tmp/iso-ow.txt";
     const m = mount(rt, "ops-write", {
       ...common,
       logFile: join(rt.dir, "iso-ow.log"),
@@ -291,9 +294,11 @@ test("组件隔离：每个入口只注册自己的钩子，单独加载不会�
     for (let i = 0; i < 100 && m.tools.size < 1; i++) await sleep(10);
     assert.deepEqual([...m.tools.keys()].sort(), ["ops_write"]);
     assert.equal(m.handlers.has("tools/pre-execute"), false, "ops-write 不需要前置授权钩子");
-    const res = await m.tools.get("ops_write").execute({ path: allow, content: "ok" });
-    assert.equal(res.ok, true, res.error);
-    assert.equal(readFileSync(allow, "utf8"), "ok");
+    if (IS_WIN) {
+      const res = await m.tools.get("ops_write").execute({ path: allow, content: "ok" });
+      assert.equal(res.ok, true, res.error);
+      assert.equal(readFileSync(allow, "utf8"), "ok");
+    }
     assert.equal((await tryTool([m], { id: "iso-ow-s" }, "write", { file_path: "D:/tmp/ow.txt" })).kind, "allow", "只装 ops-write 不应有 INDEX 门禁");
   }
 
@@ -439,7 +444,8 @@ test("依赖隔离：裸写门只跟 ops-write、裸调用门只跟 ops-run；�
     narrowConfigFile: join(rt.dir, "partner-tools-run.json"),
     narrowRoot: rt.dir,
     denyBareCommands: [{ id: "reindex-cli", pattern: "\\bov\\s+reindex\\b", hint: "走 ops_run" }],
-    writeWhitelist: [join(rt.dir, "partner-allow.json")],
+    // 白名单只用于验证注册与裸写门，不落盘；用 Windows 样式路径让 Linux runner 也覆盖同一逻辑。
+    writeWhitelist: ["D:/tmp/partner-allow.json"],
     replyCheckBlock: true,
     replyChecks: [{ id: "x", pattern: "x", message: "x" }],
   };
@@ -487,7 +493,7 @@ test("7 个组件分别挂载（独立 ctx）合起来等价于旧的单入口�
   const rt = await loadRuntime();
   const report = join(rt.dir, "MAINT-all.md");
   writeFileSync(report, "# r\n\n## Issues\n- broken all\n", "utf8");
-  const allow = join(rt.dir, "all-allow.json");
+  const allow = "D:/tmp/all-allow.json"; // 只验证注册与门禁，不实际写盘
   const cfg = {
     logFile: join(rt.dir, "all.log"),
     enforce: true,
