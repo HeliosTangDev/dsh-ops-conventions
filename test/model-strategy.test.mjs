@@ -1,7 +1,7 @@
 // 模型交互策略清单：解析与匹配纯逻辑
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseModelStrategies, pickModelStrategy } from "../rule.mjs";
+import { parseModelStrategies, pickModelStrategy, habitCandidate } from "../rule.mjs";
 
 const DOC = [
   "# 标题与说明",
@@ -50,4 +50,10 @@ test("unknown or empty model falls back to default", () => {
 test("malformed or section-less text is safe", () => {
   assert.equal(parseModelStrategies("").size, 0);
   assert.equal(parseModelStrategies("no headings here").size, 0);
+});
+
+test("model strategy injection is not a user habit candidate", () => {
+  // 注入块很长，校正词常在后半段；截断前 200 字作 marker 时为空，但 habitCandidate 检查全文
+  const injected = "[模型交互策略] 当前模型：minimax-cn/DeepSeek-Flash\n官方定位……" + "内容".repeat(120) + "应该";
+  assert.equal(habitCandidate("user", "user/message", injected), "");
 });

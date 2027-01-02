@@ -1526,7 +1526,7 @@ export function habitCandidate(role, type, text) {
   // 体里常带"为啥/不对"等词，会绕过下面的标记判断 → 单独按前缀过滤。
   if (/^background\s+(subagent|job)\b/i.test(body)) return "";
   if (
-    /^(\[操作约定|<openviking-context\b|<available-skills>|Instructions from|Relevant memory from OpenViking|This is an automatically generated checkpoint|This is a summary of the conversation|Conversation summary|\[上下文提醒\]|\[会话压缩提示\]|\[版本核对\]|\[回复核对\]|\[事件信号\]|\[维护报告\]|\[OpenViking memory plugin\]|background job\b)/.test(
+    /^(\[操作约定|\[模型交互策略\]|<openviking-context\b|<available-skills>|Instructions from|Relevant memory from OpenViking|This is an automatically generated checkpoint|This is a summary of the conversation|Conversation summary|\[上下文提醒\]|\[会话压缩提示\]|\[版本核对\]|\[回复核对\]|\[事件信号\]|\[维护报告\]|\[OpenViking memory plugin\]|background job\b)/.test(
       body,
     )
   ) {
